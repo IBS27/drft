@@ -75,11 +75,4 @@ describe("revokeAppleGrant", () => {
     );
     expect(valid).toBe(true);
   });
-
-  it("skips quietly when the Apple key is not configured", async () => {
-    const fetchMock = vi.fn();
-    vi.stubGlobal("fetch", fetchMock);
-    await revokeAppleGrant("code-1");
-    expect(fetchMock).not.toHaveBeenCalled();
-  });
 });

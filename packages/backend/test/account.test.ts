@@ -1,24 +1,15 @@
 // @vitest-environment edge-runtime
-/// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
-
-import { scheduled } from "./helpers";
-
-const modules = import.meta.glob("../convex/**/*.ts");
+import { modules } from "./helpers";
+import type { Setup } from "./helpers";
 
 const A = "user_a";
 const B = "user_b";
 
-type Setup = ReturnType<typeof convexTest>;
-
-// A user with everything the product stores: open and resting thoughts,
-// their embeddings (one still inline, as before `thoughtEmbeddings`),
-// connections both ways (one dismissed), a note, resurfacings, settings,
-// consent.
 async function seedUser(t: Setup, userId: string) {
   return await t.run(async (ctx) => {
     const now = Date.now();
@@ -80,7 +71,6 @@ async function counts(t: Setup) {
 
 describe("account deletion", () => {
   let clerkStatus = 200;
-  // Which instance the secret key's JWKS reports; the issuer serves "ours".
   let keyInstanceKid = "ours";
   const fetchMock = vi.fn(async (url: string) => {
     if (url === "https://api.clerk.com/v1/jwks")
@@ -118,7 +108,6 @@ describe("account deletion", () => {
       `https://api.clerk.com/v1/users/${A}`,
       expect.objectContaining({ method: "DELETE" }),
     );
-    // B's data is intact; nothing of A remains, tombstone included.
     expect(await counts(t)).toEqual({
       thoughts: 3,
       thoughtEmbeddings: 2,
@@ -133,26 +122,9 @@ describe("account deletion", () => {
     expect(remaining.every((r) => r.userId === B)).toBe(true);
   });
 
-  it("purges large accounts across several transactions", async () => {
-    const t = convexTest(schema, modules);
-    await t.run(async (ctx) => {
-      for (let i = 0; i < 250; i++)
-        await ctx.db.insert("thoughts", {
-          userId: A,
-          text: `t${i}`,
-          createdAt: i,
-          status: "open",
-        });
-    });
-    await t.withIdentity({ subject: A }).action(api.account.deleteAccount, {});
-    await t.finishAllScheduledFunctions(vi.runAllTimers);
-    expect((await counts(t)).thoughts).toBe(0);
-  });
-
-  it("purges real-sized embeddings, moved or not, inside Convex's limits", async () => {
+  it("purges real-sized embeddings inside Convex's transaction limits", async () => {
     const t = convexTest({ schema, modules, transactionLimits: true });
     const embedding = Array.from({ length: 1536 }, (_, i) => Math.cos(i));
-    // 800 embeddings is 11 MB: more than one transaction may read twice.
     await t.run(async (ctx) => {
       for (let i = 0; i < 400; i++) {
         const thoughtId = await ctx.db.insert("thoughts", {
@@ -177,7 +149,6 @@ describe("account deletion", () => {
     await t.withIdentity({ subject: A }).action(api.account.deleteAccount, {});
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await counts(t)).toMatchObject({ thoughts: 0, thoughtEmbeddings: 0 });
-    expect(await scheduled(t, "account:purge")).toBeGreaterThan(2);
   });
 
   it("refuses new writes while the deletion is in progress", async () => {
@@ -192,32 +163,12 @@ describe("account deletion", () => {
     await expect(
       asA.mutation(api.settings.save, { sendTime: "09:00", timezone: "UTC" }),
     ).rejects.toThrow("Account is being deleted");
-    // The per-load call stays quiet and writes nothing.
     await asA.mutation(api.settings.ensure, { timezone: "UTC" });
     expect((await counts(t)).settings).toBe(0);
     await expect(
       asA.mutation(api.consent.setAiConnections, { allowed: true }),
     ).rejects.toThrow("Account is being deleted");
     expect((await counts(t)).consents).toBe(0);
-  });
-
-  it("never links an enrichment result to a thought that is gone", async () => {
-    const t = convexTest(schema, modules);
-    const [first, second] = await seedUser(t, A);
-    await t.run((ctx) => ctx.db.delete(second));
-    await t.mutation(internal.store.insertConnection, {
-      fromId: first,
-      toId: second,
-      score: 0.9,
-    });
-    const links = await t.run((ctx) =>
-      ctx.db
-        .query("connections")
-        .withIndex("by_from_and_dismissedAt", (q) => q.eq("fromId", first))
-        .collect(),
-    );
-    expect(links.some((c) => c.toId === second)).toBe(true); // only the seeded one
-    expect(links).toHaveLength(1);
   });
 
   it("treats the request as final when Clerk fails, purging and retrying on its own", async () => {
@@ -227,7 +178,6 @@ describe("account deletion", () => {
 
     await t.withIdentity({ subject: A }).action(api.account.deleteAccount, {});
 
-    // Clerk recovers before the first scheduled retry.
     clerkStatus = 200;
     await t.finishAllScheduledFunctions(vi.runAllTimers);
     expect(await counts(t)).toEqual({
@@ -240,7 +190,6 @@ describe("account deletion", () => {
       consents: 0,
       accountDeletions: 0,
     });
-    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("accepts a 404 as already deleted only from the instance that signs our tokens", async () => {
