@@ -19,6 +19,7 @@ let adjTo = new Int32Array(0);
 let adjScore = new Float64Array(0);
 let maxScore = new Float64Array(0);
 let heldAtArr = new Float64Array(0);
+let bfsRank = new Int32Array(0);
 let stampCounter = 0;
 
 function ensureHeldScratch(n: number, eCap: number) {
@@ -33,6 +34,7 @@ function ensureHeldScratch(n: number, eCap: number) {
     adjStart = new Int32Array(nodeCap + 1);
     maxScore = new Float64Array(nodeCap);
     heldAtArr = new Float64Array(nodeCap);
+    bfsRank = new Int32Array(nodeCap);
   }
   if (eCap > edgeCap) {
     edgeCap = Math.max(512, eCap * 2);
@@ -103,6 +105,7 @@ export function groupTogether(cards: HeldCard[]): {
     let mCount = 0;
     while (head < tail) {
       const idx = queue[head++];
+      bfsRank[idx] = mCount;
       members[mCount++] = idx;
       const eStart = adjStart[idx];
       const eEnd = adjStart[idx + 1];
@@ -155,13 +158,19 @@ export function groupTogether(cards: HeldCard[]): {
       let bestIdx = -1;
       let bestScore = -1;
       let bestHeldAt = -Infinity;
+      let bestRank = Infinity;
       for (let f = 0; f < frontierLen; f += 1) {
         const idx = frontier[f];
         const sc = maxScore[idx];
         const ha = heldAtArr[idx];
-        if (sc > bestScore || (sc === bestScore && ha > bestHeldAt)) {
+        const rk = bfsRank[idx];
+        if (
+          sc > bestScore ||
+          (sc === bestScore && (ha > bestHeldAt || (ha === bestHeldAt && rk < bestRank)))
+        ) {
           bestScore = sc;
           bestHeldAt = ha;
+          bestRank = rk;
           bestIdx = idx;
           bestPos = f;
         }
