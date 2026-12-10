@@ -19,7 +19,11 @@ const CONNECTIONS_PER_GRAPH_THOUGHT_LIMIT = 50;
 // Beyond this, queries fall back to per-thought indexed walks.
 const LIVE_CONNECTIONS_FAST_LIMIT = 4_000;
 const GRAPH_THOUGHTS_FAST_LIMIT = 1_000;
-const HELD_NOTES_FAST_LIMIT = 2_000;
+const GRAPH_OVERFLOW_GET_LIMIT = 500;
+// Keep the single-scan notes fast path well under Convex's 16 MiB query read
+// limit (400 notes × 20 KB max = 8 MB); larger accounts fall back to reading
+// only the ≤ 200 held thoughts' notes.
+const HELD_NOTES_FAST_LIMIT = 400;
 const COLLECTION_LIMIT = 500;
 const PREVIEW_LIMIT = 160;
 const NOTES_LIMIT = 20_000;
@@ -283,32 +287,39 @@ export const connectionGraph = query({
           });
         }
 
-        // Rare overflow (> GRAPH_THOUGHTS_FAST_LIMIT thoughts): fetch only the
-        // remaining older connected thoughts and restore descending order.
-        if (connectedIds.size > 0 && scannedThoughts.length === GRAPH_THOUGHTS_FAST_LIMIT) {
-          const extra = await Promise.all(
-            [...connectedIds].map((id) => ctx.db.get(id)),
-          );
-          let added = false;
-          for (const thought of extra) {
-            if (!thought || thought.userId !== identity.subject) continue;
-            page.push({
-              _id: thought._id,
-              text: thought.text,
-              createdAt: thought.createdAt,
-              status: thought.status,
-              connections: outgoing.get(thought._id) ?? [],
-            });
-            added = true;
+        // Rare overflow (> GRAPH_THOUGHTS_FAST_LIMIT thoughts): fetch the
+        // remaining older connected thoughts when bounded; otherwise fall
+        // through to the paginated walk so we never exceed Convex's per-query
+        // read/index cap.
+        const hasOverflow =
+          connectedIds.size > 0 &&
+          scannedThoughts.length === GRAPH_THOUGHTS_FAST_LIMIT;
+        if (!hasOverflow || connectedIds.size <= GRAPH_OVERFLOW_GET_LIMIT) {
+          if (hasOverflow) {
+            const extra = await Promise.all(
+              [...connectedIds].map((id) => ctx.db.get(id)),
+            );
+            let added = false;
+            for (const thought of extra) {
+              if (!thought || thought.userId !== identity.subject) continue;
+              page.push({
+                _id: thought._id,
+                text: thought.text,
+                createdAt: thought.createdAt,
+                status: thought.status,
+                connections: outgoing.get(thought._id) ?? [],
+              });
+              added = true;
+            }
+            if (added) page.sort((a, b) => b.createdAt - a.createdAt);
           }
-          if (added) page.sort((a, b) => b.createdAt - a.createdAt);
-        }
 
-        return {
-          page,
-          continueCursor: "",
-          isDone: true,
-        };
+          return {
+            page,
+            continueCursor: "",
+            isDone: true,
+          };
+        }
       }
     }
 

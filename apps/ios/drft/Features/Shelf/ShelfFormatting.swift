@@ -111,15 +111,22 @@ enum ShelfFormatting {
         return !template.contains("a")
     }
 
+    private static let dstProbeStartSec: Int64 = 1_577_836_800 // 2020-01-01T00:00:00Z
+
     private static func detectFixedOffset(_ tz: TimeZone) -> Int? {
-        tz.nextDaylightSavingTimeTransition == nil ? tz.secondsFromGMT() : nil
+        // Probe from 2020-01-01 rather than "now" so zones that abolished DST
+        // recently (e.g. America/Mexico_City in 2022) still build the
+        // historical transition table for older thoughts.
+        tz.nextDaylightSavingTimeTransition(after: Date(timeIntervalSince1970: Double(dstProbeStartSec))) == nil
+            ? tz.secondsFromGMT()
+            : nil
     }
 
     private static func buildTransitionTable(for tz: TimeZone) -> (entries: ContiguousArray<(startSec: Int64, offset: Int)>, start: Int64, end: Int64) {
-        guard tz.nextDaylightSavingTimeTransition != nil else {
+        let startSec: Int64 = dstProbeStartSec
+        guard tz.nextDaylightSavingTimeTransition(after: Date(timeIntervalSince1970: Double(startSec))) != nil else {
             return ([], 0, 0)
         }
-        let startSec: Int64 = 1_577_836_800 // 2020-01-01T00:00:00Z
         let endSec = Int64(Date.now.timeIntervalSince1970) + 2 * 366 * 86_400
         var entries = ContiguousArray<(startSec: Int64, offset: Int)>()
         entries.reserveCapacity(24)
@@ -172,7 +179,7 @@ enum ShelfFormatting {
 
     @inline(__always)
     private static func tzOffsetSeconds(forEpochFloor epochFloor: Int64) -> Int {
-        if let fixed = fixedTZOffsetSeconds {
+        if let fixed = fixedTZOffsetSeconds, epochFloor >= dstProbeStartSec {
             return fixed
         }
         if epochFloor >= lastTransStart && epochFloor < lastTransEnd {

@@ -457,7 +457,8 @@ final class CaptureQueue {
         startActiveMonitoring()
     }
 
-    func enqueue(text: String, ownerID: String?) {
+    @discardableResult
+    func enqueue(text: String, ownerID: String?) -> Task<Void, Never> {
         let id = UUID()
         let createdAt = Date.now
         mayHavePendingItems = true
@@ -465,6 +466,8 @@ final class CaptureQueue {
 
         // Persist off-main at userInitiated priority, chained onto `enqueueTailTask`
         // so rapid back-to-back captures always persist in strict tap order.
+        // Callers await the returned task before confirming "Kept" so a thought is
+        // durably on disk before the user ever sees confirmation.
         let bgID = UIApplication.shared.beginBackgroundTask(withName: "Capture persist") { [weak self] in
             self?.endPersistBackgroundTask(id: id)
         }
@@ -472,9 +475,13 @@ final class CaptureQueue {
             persistBackgroundTasks[id] = bgID
         }
         let previousTask = enqueueTailTask
-        enqueueTailTask = Task(priority: .userInitiated) { [weak self, store] in
+        let persistTask = Task(priority: .userInitiated) { [store] in
             await previousTask?.value
             await store.enqueue(id: id, text: text, createdAt: createdAt, ownerID: ownerID)
+        }
+        enqueueTailTask = persistTask
+        Task(priority: .userInitiated) { [weak self] in
+            await persistTask.value
             await MainActor.run {
                 guard let self else { return }
                 self.endPersistBackgroundTask(id: id)
@@ -485,6 +492,7 @@ final class CaptureQueue {
                 }
             }
         }
+        return persistTask
     }
 
     private func endPersistBackgroundTask(id: UUID) {

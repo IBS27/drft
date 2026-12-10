@@ -135,18 +135,22 @@ final class CaptureModel {
 
         let capturedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         stopDictation()
-        captureQueue.enqueue(
+        let persistTask = captureQueue.enqueue(
             text: capturedText,
             ownerID: ownerIDProvider()
         )
 
         confirmationTask?.cancel()
         phase = .fadingCapture
-        AccessibilityNotification.Announcement("Thought kept").post()
         confirmationTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: .milliseconds(250))
+                // Wait for the off-main disk write to finish before confirming
+                // "Kept" so a crash or kill can never lose a confirmed thought.
+                await persistTask.value
+                try Task.checkCancellation()
                 guard let self else { return }
+                AccessibilityNotification.Announcement("Thought kept").post()
                 phase = .showingConfirmation
 
                 try await Task.sleep(for: .milliseconds(750))

@@ -1,4 +1,4 @@
-import { useConvexAuth, useMutation, useQuery } from "convex/react";
+import { useMutation } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
@@ -8,19 +8,19 @@ const SAVE_DELAY_MS = 600;
 // Mirrors NOTES_LIMIT in convex/thoughts.ts.
 const NOTES_LIMIT = 20_000;
 
-// Your own writing next to the thought: one field, no save button. Subscribes
-// to `api.thoughts.notes` independently from `thoughts:view` so frequent
-// autosaves never re-read the thought's connections.
+// Your own writing next to the thought: one field, no save button. Receives
+// `serverNotes` from an independent `api.thoughts.notes` subscription so
+// frequent autosaves never re-read the thought's connections, and blocks
+// editing/saving until `serverNotes` has loaded so typing early can never
+// wipe existing notes.
 export const NotesField = memo(function NotesField({
   thoughtId,
+  serverNotes,
 }: {
   thoughtId: Id<"thoughts">;
+  serverNotes: string | undefined;
 }) {
-  const { isAuthenticated } = useConvexAuth();
-  const serverNotes = useQuery(
-    api.thoughts.notes,
-    isAuthenticated ? { thoughtId } : "skip",
-  );
+  const loaded = serverNotes !== undefined;
   const notes = serverNotes ?? "";
   const setNotes = useMutation(api.thoughts.setNotes).withOptimisticUpdate(
     (localStore, args) => {
@@ -39,7 +39,8 @@ export const NotesField = memo(function NotesField({
   const [editing, setEditing] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const focused = useRef(false);
-  const saved = useRef<string | null>(notes);
+  const hydrated = useRef(loaded);
+  const saved = useRef<string | null>(loaded ? notes : null);
   const latest = useRef(notes);
   const timer = useRef<number | undefined>(undefined);
   const inFlight = useRef(0);
@@ -58,6 +59,7 @@ export const NotesField = memo(function NotesField({
   const save = () => {
     window.clearTimeout(timer.current);
     timer.current = undefined;
+    if (!hydrated.current) return;
     const value = latest.current;
     if (value === saved.current) {
       setStatus((s) => (s === "saving" && inFlight.current === 0 ? "saved" : s));
@@ -85,6 +87,7 @@ export const NotesField = memo(function NotesField({
   };
 
   const change = (value: string) => {
+    if (!hydrated.current) return;
     setText(value);
     latest.current = value;
     setStatus("saving");
@@ -94,12 +97,19 @@ export const NotesField = memo(function NotesField({
 
   useEffect(() => {
     if (serverNotes === undefined) return;
+    if (!hydrated.current) {
+      hydrated.current = true;
+      saved.current = serverNotes;
+      latest.current = serverNotes;
+      setText(serverNotes);
+      return;
+    }
     if (focused.current || timer.current !== undefined) return;
-    if (saved.current !== latest.current || notes === latest.current) return;
-    saved.current = notes;
-    latest.current = notes;
-    setText(notes);
-  }, [notes, serverNotes]);
+    if (saved.current !== latest.current || serverNotes === latest.current) return;
+    saved.current = serverNotes;
+    latest.current = serverNotes;
+    setText(serverNotes);
+  }, [serverNotes]);
 
   const flush = useRef(save);
   flush.current = save;
@@ -195,6 +205,8 @@ export const NotesField = memo(function NotesField({
           ref={field}
           value={text}
           rows={1}
+          readOnly={!loaded}
+          aria-busy={!loaded || undefined}
           maxLength={NOTES_LIMIT}
           onChange={(e) => change(e.target.value)}
           onFocus={() => {
@@ -204,13 +216,14 @@ export const NotesField = memo(function NotesField({
           onBlur={() => {
             focused.current = false;
             setEditing(false);
+            if (!hydrated.current) return;
             if (latest.current.trim() === "") {
               latest.current = "";
               setText("");
             }
             save();
           }}
-          placeholder="Write around it…"
+          placeholder={loaded ? "Write around it…" : ""}
           className={`notes-field w-full resize-none overflow-hidden rounded-card bg-scr ${reading ? "sr-only" : ""} text-[15px] text-ink ring-1 ring-line outline-none ring-inset transition-shadow placeholder:text-ph hover:ring-pl/30 focus:ring-pl/50`}
         />
         <button

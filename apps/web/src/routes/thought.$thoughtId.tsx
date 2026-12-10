@@ -78,6 +78,10 @@ function ThoughtView() {
     api.thoughts.view,
     isAuthenticated ? viewArgs : "skip",
   );
+  const notes = useQuery(
+    api.thoughts.notes,
+    isAuthenticated ? { thoughtId: id } : "skip",
+  );
   const prewarm = useThoughtPrewarm();
   const { dayStart: now } = useToday();
 
@@ -226,7 +230,7 @@ function ThoughtView() {
 
               {/* Your own writing, nearest the thought; the machine's
                   connections one step further out. */}
-              <NotesField thoughtId={view._id} />
+              <NotesField thoughtId={view._id} serverNotes={notes} />
 
               {/* Related thoughts are destinations, not tags: their words
                   keep their natural case and wrap for as long as they need.

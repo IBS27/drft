@@ -31,12 +31,13 @@ const PACKING = 1.9;
 // the first, a small one offers each so the groups can fill the room together.
 // None is much taller than wide: a tall group lays out single file.
 const CLUSTER_ASPECTS = [1.2, 2.4, 0.85];
-const SMALL_CLUSTER = 16;
+const SMALL_CLUSTER = 40;
 // Simulation ticks over which names grow from nothing to full size.
-const GROW_TICKS = 30;
-// Fresh layouts tried for a small group; the tidiest is refined first and a
-// runner-up is only refined if the first still has flaws.
-const ATTEMPTS = 2;
+const GROW_TICKS = 140;
+// Fresh layouts tried for a small group; the tidiest finalists are refined
+// until one comes out clean (zero flaws) or all finalists have been tried.
+const ATTEMPTS = 10;
+const FINALISTS = 3;
 
 const RING_RADII = [8, 18, 38, 76, 140];
 const RING_ANGLES = 12;
@@ -1419,9 +1420,9 @@ function layoutCluster(ids: string[], links: LayoutLink[], shapes: Shape[], aspe
   const room: Box = { x0: 0, y0: 0, x1: width, y1: Math.max(maxH, needed / width) };
   const spacing = Math.sqrt((room.x1 * room.y1) / nCount);
 
-  const attempts = nCount <= 40 ? ATTEMPTS : 1;
-  let bestRun: { attempt: number; nodes: LayoutNode[]; pairs: Pair[]; score: number } | undefined;
-  let runnerUp: { attempt: number; nodes: LayoutNode[]; pairs: Pair[]; score: number } | undefined;
+  const attempts = nCount <= 40 ? ATTEMPTS : nCount <= 120 ? 3 : 1;
+  const maxFinalists = nCount <= 40 ? FINALISTS : 1;
+  const finalists: { attempt: number; nodes: LayoutNode[]; pairs: Pair[]; score: number }[] = [];
   for (let attempt = 0; attempt < attempts; attempt += 1) {
     const nodes: LayoutNode[] = new Array(nCount);
     for (let i = 0; i < nCount; i += 1) {
@@ -1443,18 +1444,16 @@ function layoutCluster(ids: string[], links: LayoutLink[], shapes: Shape[], aspe
     const pairs = arrange(nodes, links, room);
     const score = untidiness(nodes, pairs, spacing);
     const run = { attempt, nodes, pairs, score };
-    if (!bestRun || score < bestRun.score) {
-      runnerUp = bestRun;
-      bestRun = run;
-    } else if (!runnerUp || score < runnerUp.score) {
-      runnerUp = run;
+    // Keep the top `maxFinalists` lowest-score runs sorted ascending by score.
+    let insertAt = finalists.length;
+    while (insertAt > 0 && score < finalists[insertAt - 1].score) insertAt -= 1;
+    if (insertAt < maxFinalists) {
+      finalists.splice(insertAt, 0, run);
+      if (finalists.length > maxFinalists) finalists.length = maxFinalists;
     }
-    // If attempt 0 already settled cleanly (no overlaps or edge hits), skip extra attempts.
-    if (attempt === 0 && score < 18) break;
   }
 
   let best: { nodes: LayoutNode[]; score: number; flaws: number } | undefined;
-  const finalists = runnerUp && nCount <= 16 ? [bestRun!, runnerUp] : [bestRun!];
   for (let f = 0; f < finalists.length; f += 1) {
     const { attempt, nodes, pairs } = finalists[f];
     const flaws = refine(nodes, pairs, { ideal: spacing * 0.45, seed: hash(`${attempt}:${aspect}`), room, hold: 2, heat: 1 });

@@ -385,6 +385,11 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
     if (state.current.x !== state.transform.x || state.current.y !== state.transform.y) {
       viewRef.current = state.current;
       setUserView(state.current);
+    } else if (worldRef.current) {
+      worldRef.current.setAttribute(
+        "transform",
+        `translate(${state.transform.x} ${state.transform.y})`,
+      );
     }
   };
 
