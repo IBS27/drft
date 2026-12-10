@@ -147,9 +147,18 @@ export const pos = (n: LayoutNode): Point => ({ x: n.x ?? 0, y: n.y ?? 0 });
 // and comes into the other end more level. `bow` sets the bend, from 0.5
 // (straight) down to 0 (leaving straight up or down).
 export const BOWS = [0.5, 0.36, 0.24, 0.12, 0];
-// Points along a bent line, for checking it against what it passes.
+// Precomputed quadratic Bezier basis weights for t = k / 6 (k = 1..6).
 const BEND_STEPS = 6;
-const INV_BEND_STEPS = 1 / BEND_STEPS;
+const BEZ_UU = new Float64Array(BEND_STEPS);
+const BEZ_UT2 = new Float64Array(BEND_STEPS);
+const BEZ_TT = new Float64Array(BEND_STEPS);
+for (let k = 1; k <= BEND_STEPS; k += 1) {
+  const t = k / BEND_STEPS;
+  const u = 1 - t;
+  BEZ_UU[k - 1] = u * u;
+  BEZ_UT2[k - 1] = 2 * u * t;
+  BEZ_TT[k - 1] = t * t;
+}
 
 export type Bend = { from: Point; via: Point; to: Point; bow: number; clear: boolean };
 
@@ -174,7 +183,22 @@ export function passesRaw(
   return y <= nameY0 || y >= nameY1;
 }
 
-// Returns the clearest bow value in BOWS, or -1 if none clears.
+// Precomputed constants for the 3 intermediate bows [0.36, 0.24, 0.12].
+const B1_2B = 0.72;
+const B1_4BB = 0.5184;
+const B1_4A = 1.12;
+const B1_INV2A = 1 / 0.56;
+const B2_2B = 0.48;
+const B2_4BB = 0.2304;
+const B2_4A = 2.08;
+const B2_INV2A = 1 / 1.04;
+const B3_2B = 0.24;
+const B3_4BB = 0.0576;
+const B3_4A = 3.04;
+const B3_INV2A = 1 / 1.52;
+
+// Unrolled zero-alloc bow selection for BOWS = [0.5, 0.36, 0.24, 0.12, 0].
+// Returns the clearest bow value, or -1 if none clears.
 export function pickBowRaw(
   dx: number,
   dy: number,
@@ -183,11 +207,30 @@ export function pickBowRaw(
   nameY1: number,
 ): number {
   if (dx <= nameX0) return 0.5;
-  for (let i = 0; i < BOWS.length; i += 1) {
-    const b = BOWS[i];
-    if (passesRaw(dx, dy, b, nameX0, nameY0, nameY1)) return b;
-  }
-  return -1;
+  const k = nameX0 / dx;
+  // bow = 0.5 (straight line, no sqrt)
+  const y0 = dy * k;
+  if (y0 <= nameY0 || y0 >= nameY1) return 0.5;
+  if (dy === 0) return -1;
+  // Fast rejection: bow = 0 gives the steepest possible exit (y = dy * (2*sqrt(k) - k)).
+  // If even bow = 0 cannot clear the label, none of the milder bows can either.
+  const sqrtK = Math.sqrt(k);
+  const yMax = dy * (2 * sqrtK - k);
+  if (yMax > nameY0 && yMax < nameY1) return -1;
+  // bow = 0.36
+  const t1 = (-B1_2B + Math.sqrt(B1_4BB + B1_4A * k)) * B1_INV2A;
+  const y1 = dy * (-0.28 * t1 * t1 + 1.28 * t1);
+  if (y1 <= nameY0 || y1 >= nameY1) return 0.36;
+  // bow = 0.24
+  const t2 = (-B2_2B + Math.sqrt(B2_4BB + B2_4A * k)) * B2_INV2A;
+  const y2 = dy * (-0.52 * t2 * t2 + 1.52 * t2);
+  if (y2 <= nameY0 || y2 >= nameY1) return 0.24;
+  // bow = 0.12
+  const t3 = (-B3_2B + Math.sqrt(B3_4BB + B3_4A * k)) * B3_INV2A;
+  const y3 = dy * (-0.76 * t3 * t3 + 1.76 * t3);
+  if (y3 <= nameY0 || y3 >= nameY1) return 0.12;
+  // bow = 0 (already verified to clear above)
+  return 0;
 }
 
 // The line between two dots, bent as little as clears the left dot's name.
@@ -244,12 +287,10 @@ export function bendCrossesRaw(
 
   let px = fx;
   let py = fy;
-  for (let k = 1; k <= BEND_STEPS; k += 1) {
-    const t = k * INV_BEND_STEPS;
-    const u = 1 - t;
-    const uu = u * u;
-    const ut2 = 2 * u * t;
-    const tt = t * t;
+  for (let k = 0; k < BEND_STEPS; k += 1) {
+    const uu = BEZ_UU[k];
+    const ut2 = BEZ_UT2[k];
+    const tt = BEZ_TT[k];
     const nx = uu * fx + ut2 * vx + tt * tx;
     const ny = uu * fy + ut2 * vy + tt * ty;
     if (crossesRaw(px, py, nx, ny, x0, y0, x1, y1)) return true;

@@ -40,8 +40,27 @@ final class CaptureModel {
         self.ownerIDProvider = ownerIDProvider
     }
 
+    static func hasVisibleContent(_ text: String) -> Bool {
+        var sawNonASCII = false
+        if let hit = text.utf8.withContiguousStorageIfAvailable({ buf -> Bool in
+            for i in 0..<buf.count {
+                let b = buf[i]
+                if b > 0x20 && b < 0x7F { return true }
+                if b >= 0x80 {
+                    sawNonASCII = true
+                    return false
+                }
+            }
+            return false
+        }) {
+            if hit { return true }
+            if !sawNonASCII { return false }
+        }
+        return text.contains { !$0.isWhitespace }
+    }
+
     private var hasNonWhitespaceText: Bool {
-        text.contains { !$0.isWhitespace }
+        Self.hasVisibleContent(text)
     }
 
     var canKeep: Bool {

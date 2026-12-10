@@ -134,12 +134,16 @@ export default defineSchema({
   // Your own writing next to a thought — one free-text field per thought,
   // edited in place. Its own table so the constant autosave never rewrites
   // the thought document (which carries the embedding) and never wakes the
-  // collection/rail subscriptions. Ownership is the thought's.
+  // collection/rail subscriptions. Ownership is the thought's; `userId` is
+  // copied so `thoughts:held` can read all of a user's notes in a single scan.
   notes: defineTable({
     thoughtId: v.id("thoughts"),
+    userId: v.optional(v.string()),
     text: v.string(),
     updatedAt: v.number(),
-  }).index("by_thought", ["thoughtId"]),
+  })
+    .index("by_thought", ["thoughtId"])
+    .index("by_user", ["userId"]),
 
   // Explicit permission to send thought text to OpenAI for embeddings
   // (connections). No row = not asked yet, which sends nothing — see
@@ -174,6 +178,7 @@ export default defineSchema({
       v.literal("embeddingsMoved"),
       v.literal("connectionOwners"),
       v.literal("lastReturnedAt"),
+      v.literal("noteOwners"),
     ),
     doneAt: v.number(),
   }).index("by_name", ["name"]),

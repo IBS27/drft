@@ -31,24 +31,24 @@ const PACKING = 1.9;
 // the first, a small one offers each so the groups can fill the room together.
 // None is much taller than wide: a tall group lays out single file.
 const CLUSTER_ASPECTS = [1.2, 2.4, 0.85];
-const SMALL_CLUSTER = 40;
+const SMALL_CLUSTER = 16;
 // Simulation ticks over which names grow from nothing to full size.
-const GROW_TICKS = 100;
-// Fresh layouts tried for a small group, and how many of the tidiest are
-// then refined; the cleanest is kept.
-const ATTEMPTS = 5;
-const FINALISTS = 2;
+const GROW_TICKS = 30;
+// Fresh layouts tried for a small group; the tidiest is refined first and a
+// runner-up is only refined if the first still has flaws.
+const ATTEMPTS = 2;
 
-const RING_RADII = [6, 12, 24, 48, 96, 160];
-const RING_COS = new Float64Array(16);
-const RING_SIN = new Float64Array(16);
-for (let k = 0; k < 16; k += 1) {
-  const angle = (k / 16) * Math.PI * 2;
+const RING_RADII = [8, 18, 38, 76, 140];
+const RING_ANGLES = 12;
+const RING_COS = new Float64Array(RING_ANGLES);
+const RING_SIN = new Float64Array(RING_ANGLES);
+for (let k = 0; k < RING_ANGLES; k += 1) {
+  const angle = (k / RING_ANGLES) * Math.PI * 2;
   RING_COS[k] = Math.cos(angle);
   RING_SIN[k] = Math.sin(angle);
 }
-const NEIGHBOUR_DOWN = [-1.2, -0.8, -0.5, 0.5, 0.8, 1.2];
-const NEIGHBOUR_ACROSS = [-1, -0.5, -0.2, 0, 0.2, 0.5, 1];
+const NEIGHBOUR_DOWN = [-1.2, -0.7, 0.7, 1.2];
+const NEIGHBOUR_ACROSS = [-1, -0.4, 0, 0.4, 1];
 
 // Reusable flat scratch workspace for `arrange()` so force ticks & passes
 // allocate nothing and operate directly on typed arrays (no d3-quadtree overhead).
@@ -248,9 +248,9 @@ function containFlat(s: ArrangeState, rx0: number, ry0: number, rx1: number, ry1
   return moved;
 }
 
-// Moves names off the lines on flat typed arrays.
+// Moves names off the lines on flat typed arrays using X-sorted sweep pruning.
 function clearLinesFlat(s: ArrangeState, strength: number, g = 1): number {
-  const { count, edgeCount, xs, ys, vx, vy, r, w, h, bx0, by0, bx1, by1, nameX0, nameY0, nameY1, endA, endB } = s;
+  const { count, edgeCount, xs, ys, vx, vy, r, w, h, bx0, by0, bx1, by1, order, nameX0, nameY0, nameY1, endA, endB } = s;
   for (let i = 0; i < count; i += 1) {
     const x = xs[i];
     const y = ys[i];
@@ -263,6 +263,7 @@ function clearLinesFlat(s: ArrangeState, strength: number, g = 1): number {
     bx1[i] = x + ri + LABEL_GAP + wi + EDGE_CLEAR;
     by1[i] = y + half + EDGE_CLEAR;
   }
+  sortOrderByX0(order, bx0, count);
   let hits = 0;
   for (let e = 0; e < edgeCount; e += 1) {
     const si = endA[e];
@@ -296,11 +297,13 @@ function clearLinesFlat(s: ArrangeState, strength: number, g = 1): number {
     const dy = by - ay;
     const lenSq = dx * dx + dy * dy || 1;
 
-    for (let i = 0; i < count; i += 1) {
-      if (i === si || i === ti) continue;
+    for (let k = 0; k < count; k += 1) {
+      const i = order[k];
       const x0 = bx0[i];
+      if (x0 > sx1) break;
+      if (i === si || i === ti) continue;
       const x1 = bx1[i];
-      if (x1 < sx0 || x0 > sx1) continue;
+      if (x1 < sx0) continue;
       const y0 = by0[i];
       const y1 = by1[i];
       if (y1 < sy0 || y0 > sy1) continue;
@@ -313,17 +316,17 @@ function clearLinesFlat(s: ArrangeState, strength: number, g = 1): number {
       else if (t0 > 1) t0 = 1;
       let nx = cx - (ax + dx * t0);
       let ny = cy - (ay + dy * t0);
-      let distance = Math.hypot(nx, ny);
+      let distance = Math.sqrt(nx * nx + ny * ny);
       if (distance < 0.5) {
         nx = -dy;
         ny = dx;
         distance = 0;
       }
-      const length = Math.hypot(nx, ny) || 1;
+      const length = Math.sqrt(nx * nx + ny * ny) || 1;
       nx /= length;
       ny /= length;
       const need =
-        (Math.abs(nx) * (x1 - x0)) * 0.5 + (Math.abs(ny) * (y1 - y0)) * 0.5 - distance + 1;
+        Math.abs(nx) * (x1 - x0) * 0.5 + Math.abs(ny) * (y1 - y0) * 0.5 - distance + 1;
       const push = (need > 0 ? need : 0) * strength;
       const px = nx * push;
       const py = ny * push;
@@ -392,10 +395,9 @@ const COST = { hit: 400, crowd: 400, cross: 24, bundle: 12, bend: 14, length: 3,
 // How upright a line `dx` across and `dy` down stands: 1 when plumb, 0 once
 // it leans as far across as RUN_LEAN of its height.
 const RUN_LEAN = 0.8;
-const TWO_PI = 2 * Math.PI;
-const THREE_PI = 3 * Math.PI;
 // Lines leaving one dot closer in angle than this read as one line.
 const BUNDLE = 0.22;
+const COS_BUNDLE = Math.cos(BUNDLE);
 const INV_BUNDLE = 1 / BUNDLE;
 
 // How a refinement runs: the line length it aims for, its seed, the room it
@@ -406,11 +408,10 @@ type Refinement = { ideal: number; seed: number; room: Box; hold: number; heat: 
 // The last word on a layout, at the size it's drawn: no line may run under
 // a name (its own end's, which its bend can't clear, or a stranger's) or
 // pass a stranger's dot or name closer than EDGE_CLEAR, and every
-// dot-and-name keeps its air. Dots move one at a time (annealing: a worse
-// spot is sometimes taken early on, rarely later) while lines stay short,
-// straight and uncrossed; then any dot a flaw still touches tries rings of
-// spots around itself and beside each neighbour. Returns how many dots a
-// flaw still touches: none, nearly always.
+// dot-and-name keeps its air. Uses exact branch-and-bound Metropolis SA
+// (pre-pruning crowded/out-of-bounds spots before updating incident edges)
+// + flaw-focused greedy ring & neighbour search with unit-vector bundling
+// (zero atan2, zero hypot).
 export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, hold, heat }: Refinement): number {
   const count = nodes.length;
   if (count < 2) return 0;
@@ -515,7 +516,7 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
     incOther[pb] = a;
   }
 
-  // Cached bend & geometry per edge (note: eFx <= eTx always!)
+  // Cached bend & geometry per edge (eFx <= eTx always, unit vector eUx/eUy from A->B)
   const eFx = new Float64Array(edgeCount);
   const eFy = new Float64Array(edgeCount);
   const eVx = new Float64Array(edgeCount);
@@ -528,8 +529,8 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
   const eMinY = new Float64Array(edgeCount);
   const eMaxX = new Float64Array(edgeCount);
   const eMaxY = new Float64Array(edgeCount);
-  const eAngA = new Float64Array(edgeCount);
-  const eAngB = new Float64Array(edgeCount);
+  const eUx = new Float64Array(edgeCount);
+  const eUy = new Float64Array(edgeCount);
   const eLen = new Float64Array(edgeCount);
 
   const updateEdge = (e: number) => {
@@ -562,31 +563,35 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
     const picked = pickBowRaw(dx, dy, nameX0[left], nameY0[left], nameY1[left]);
     const clear = picked >= 0 ? 1 : 0;
     const bow = clear ? picked : 0;
-    const vx = fx + bow * dx;
-    const vy = fy + (1 - bow) * dy;
     eFx[e] = fx;
     eFy[e] = fy;
-    eVx[e] = vx;
-    eVy[e] = vy;
+    eVx[e] = fx + bow * dx;
+    eVy[e] = fy + (1 - bow) * dy;
     eTx[e] = tx;
     eTy[e] = ty;
     eBow[e] = bow;
     eClear[e] = clear;
-    eMinX[e] = fx; // since 0 <= bow <= 0.5 and fx <= tx, fx <= vx <= tx
+    eMinX[e] = fx;
     eMaxX[e] = tx;
-    eMinY[e] = fy < ty ? fy : ty; // since 0 <= 1-bow <= 1, vy lies between fy and ty
+    eMinY[e] = fy < ty ? fy : ty;
     eMaxY[e] = fy > ty ? fy : ty;
     const abx = pbx - pax;
     const aby = pby - pay;
-    eLen[e] = Math.hypot(abx, aby);
-    const angA = Math.atan2(aby, abx);
-    eAngA[e] = angA;
-    eAngB[e] = angA > 0 ? angA - Math.PI : angA + Math.PI;
+    const len = Math.sqrt(abx * abx + aby * aby);
+    eLen[e] = len;
+    if (len > 1e-9) {
+      const invL = 1 / len;
+      eUx[e] = abx * invL;
+      eUy[e] = aby * invL;
+    } else {
+      eUx[e] = 1;
+      eUy[e] = 0;
+    }
   };
 
   for (let e = 0; e < edgeCount; e += 1) updateEdge(e);
 
-  // Scratch buffers for saving incident edge state before a speculative SA move
+  // Scratch buffers for saving incident edge state before a speculative move
   const svFx = new Float64Array(maxDeg);
   const svFy = new Float64Array(maxDeg);
   const svVx = new Float64Array(maxDeg);
@@ -599,8 +604,8 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
   const svMinY = new Float64Array(maxDeg);
   const svMaxX = new Float64Array(maxDeg);
   const svMaxY = new Float64Array(maxDeg);
-  const svAngA = new Float64Array(maxDeg);
-  const svAngB = new Float64Array(maxDeg);
+  const svUx = new Float64Array(maxDeg);
+  const svUy = new Float64Array(maxDeg);
   const svLen = new Float64Array(maxDeg);
 
   const saveIncident = (i: number) => {
@@ -620,8 +625,8 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
       svMinY[k] = eMinY[e];
       svMaxX[k] = eMaxX[e];
       svMaxY[k] = eMaxY[e];
-      svAngA[k] = eAngA[e];
-      svAngB[k] = eAngB[e];
+      svUx[k] = eUx[e];
+      svUy[k] = eUy[e];
       svLen[k] = eLen[e];
     }
   };
@@ -653,8 +658,8 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
       eMinY[e] = svMinY[k];
       eMaxX[e] = svMaxX[k];
       eMaxY[e] = svMaxY[k];
-      eAngA[e] = svAngA[k];
-      eAngB[e] = svAngB[k];
+      eUx[e] = svUx[k];
+      eUy[e] = svUy[k];
       eLen[e] = svLen[k];
     }
   };
@@ -702,36 +707,104 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
     return cost;
   };
 
+  // Unit-vector dot-product bundle test (zero atan2, zero floor/modulo).
   const bundled = (v: number, e: number): number => {
     const start = incStart[v];
     const end = incStart[v + 1];
     if (end - start < 2) return 0;
-    const angle = endA[e] === v ? eAngA[e] : eAngB[e];
+    const s1 = endA[e] === v ? 1 : -1;
+    const ux1 = eUx[e] * s1;
+    const uy1 = eUy[e] * s1;
     let cost = 0;
     for (let p = start; p < end; p += 1) {
       const f = incEdge[p];
       if (f === e) continue;
-      const fa = endA[f] === v ? eAngA[f] : eAngB[f];
-      let diff = fa - angle + THREE_PI;
-      diff = diff - Math.floor(diff / TWO_PI) * TWO_PI - Math.PI;
-      const apart = diff < 0 ? -diff : diff;
+      const s2 = endA[f] === v ? 1 : -1;
+      const ux2 = eUx[f] * s2;
+      const uy2 = eUy[f] * s2;
+      const dot = ux1 * ux2 + uy1 * uy2;
+      if (dot <= COS_BUNDLE) continue;
+      // For theta < 0.22 rad, |sin(theta)| = |cross| matches theta within 0.8%.
+      const cross = ux1 * uy2 - uy1 * ux2;
+      const apart = cross < 0 ? -cross : cross;
       if (apart < BUNDLE) cost += COST.bundle * (1 - apart * INV_BUNDLE);
     }
     return cost;
   };
 
-  const local = (i: number): number => {
-    let cost = runAt(i);
+  // Pre-edge cost of placing node `i` at `(xi, yi)` WITHOUT mutating `xs/ys`
+  // or calling `updateEdge` on any incident edge. Checks room bounds, crowding,
+  // alignment, and stranger edges hitting `i`, returning `Infinity` the instant
+  // `cost >= limit`.
+  const preEdgeCost = (i: number, xi: number, yi: number, limit: number): number => {
+    const iax0 = xi + aOffX0[i];
+    const iay0 = yi + aOffY0[i];
+    const iax1 = xi + aOffX1[i];
+    const iay1 = yi + aOffY1[i];
+
+    // 1. Room bounds (4 comparisons)
+    let out = 0;
+    if (rx0 > iax0) out += rx0 - iax0;
+    if (iax1 > rx1) out += iax1 - rx1;
+    if (ry0 > iay0) out += ry0 - iay0;
+    if (iay1 > ry1) out += iay1 - ry1;
+    let cost = hold * out;
+    if (cost >= limit) return Infinity;
+
+    // 2. Node crowding (+400) & alignment
+    for (let j = 0; j < count; j += 1) {
+      if (j === i) continue;
+      const jx0 = ax0[j];
+      if (iax1 > jx0 && ax1[j] > iax0) {
+        const jy0 = ay0[j];
+        if (iay1 > jy0 && ay1[j] > iay0) {
+          const ox = (iax1 < ax1[j] ? iax1 : ax1[j]) - (iax0 > jx0 ? iax0 : jx0);
+          const oy = (iay1 < ay1[j] ? iay1 : ay1[j]) - (iay0 > jy0 ? iay0 : jy0);
+          cost += COST.crowd + (ox < oy ? ox : oy) * 10;
+          if (cost >= limit) return Infinity;
+        }
+      }
+      const adx = xi > xs[j] ? xi - xs[j] : xs[j] - xi;
+      if (adx < ALIGN) {
+        const ady = yi > ys[j] ? yi - ys[j] : ys[j] - yi;
+        const ayFactor = 1 - ady * invReach;
+        if (ayFactor > 0) cost += COST.align * (1 - adx * INV_ALIGN) * ayFactor;
+      }
+    }
+    if (cost >= limit) return Infinity;
+
+    // 3. Stranger edges hitting node `i` (+400)
+    const iwx0 = xi + wOffX0[i];
+    const iwy0 = yi + wOffY0[i];
+    const iwx1 = xi + wOffX1[i];
+    const iwy1 = yi + wOffY1[i];
+    for (let e = 0; e < edgeCount; e += 1) {
+      if (eMaxX[e] < iwx0 || eMinX[e] > iwx1 || eMaxY[e] < iwy0 || eMinY[e] > iwy1) continue;
+      if (endA[e] === i || endB[e] === i) continue;
+      if (bendCrossesRaw(eFx[e], eFy[e], eVx[e], eVy[e], eTx[e], eTy[e], eBow[e], iwx0, iwy0, iwx1, iwy1)) {
+        cost += COST.hit;
+        if (cost >= limit) return Infinity;
+      }
+    }
+    return cost;
+  };
+
+  // Edge-dependent half of `local(i)`, after `xs[i], ys[i]` and incident edges
+  // have been updated. Prunes immediately as soon as `cost >= limit`.
+  const postEdgeCost = (i: number, baseCost: number, limit: number): number => {
+    let cost = baseCost;
     const start = incStart[i];
     const end = incStart[i + 1];
+
+    // Heavy penalties first: own-name clearance (+800) & stranger node hits (+400)
     for (let p = start; p < end; p += 1) {
       const e = incEdge[p];
-      const other = incOther[p];
-      cost += runAt(other);
+      if (!eClear[e]) {
+        cost += COST.hit * 2;
+        if (cost >= limit) return Infinity;
+      }
       const a = endA[e];
       const b = endB[e];
-      cost += bundled(a, e) + bundled(b, e);
-      if (!eClear[e]) cost += COST.hit * 2;
       const fx = eFx[e];
       const fy = eFy[e];
       const vx = eVx[e];
@@ -748,12 +821,32 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
         if (maxX < wx0[j] || minX > wx1[j] || maxY < wy0[j] || minY > wy1[j]) continue;
         if (bendCrossesRaw(fx, fy, vx, vy, tx, ty, bow, wx0[j], wy0[j], wx1[j], wy1[j])) {
           cost += COST.hit;
+          if (cost >= limit) return Infinity;
         }
       }
-      const length = eLen[e] * invIdeal;
-      cost += COST.length * length * length + COST.bend * (1 - 2 * bow) * length;
+    }
 
-      // Edge-edge crossing using precomputed AABBs (eMinX/eMaxX/eMinY/eMaxY)
+    // Soft costs: runs, bundling, length, bend, crossings
+    cost += runAt(i);
+    if (cost >= limit) return Infinity;
+    for (let p = start; p < end; p += 1) {
+      const e = incEdge[p];
+      const other = incOther[p];
+      cost += runAt(other) + bundled(endA[e], e) + bundled(endB[e], e);
+      const length = eLen[e] * invIdeal;
+      cost += COST.length * length * length + COST.bend * (1 - 2 * eBow[e]) * length;
+      if (cost >= limit) return Infinity;
+
+      const a = endA[e];
+      const b = endB[e];
+      const fx = eFx[e];
+      const fy = eFy[e];
+      const tx = eTx[e];
+      const ty = eTy[e];
+      const minX = eMinX[e];
+      const maxX = eMaxX[e];
+      const minY = eMinY[e];
+      const maxY = eMaxY[e];
       const abx = tx - fx;
       const aby = ty - fy;
       for (let f = 0; f < edgeCount; f += 1) {
@@ -772,115 +865,23 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
         const cdy = dy - cy;
         const s3 = cdx * (fy - cy) - cdy * (fx - cx);
         const s4 = cdx * (ty - cy) - cdy * (tx - cx);
-        if (s3 * s4 < 0) cost += COST.cross;
+        if (s3 * s4 < 0) {
+          cost += COST.cross;
+          if (cost >= limit) return Infinity;
+        }
       }
     }
-
-    // Stranger edges hitting node `i`
-    const iwx0 = wx0[i];
-    const iwy0 = wy0[i];
-    const iwx1 = wx1[i];
-    const iwy1 = wy1[i];
-    for (let e = 0; e < edgeCount; e += 1) {
-      if (eMaxX[e] < iwx0 || eMinX[e] > iwx1 || eMaxY[e] < iwy0 || eMinY[e] > iwy1) continue;
-      if (endA[e] === i || endB[e] === i) continue;
-      if (bendCrossesRaw(eFx[e], eFy[e], eVx[e], eVy[e], eTx[e], eTy[e], eBow[e], iwx0, iwy0, iwx1, iwy1)) {
-        cost += COST.hit;
-      }
-    }
-
-    // Node alignment & crowding
-    const xi = xs[i];
-    const yi = ys[i];
-    const iax0 = ax0[i];
-    const iay0 = ay0[i];
-    const iax1 = ax1[i];
-    const iay1 = ay1[i];
-    for (let j = 0; j < count; j += 1) {
-      if (j === i) continue;
-      const adx = xi > xs[j] ? xi - xs[j] : xs[j] - xi;
-      if (adx < ALIGN) {
-        const ady = yi > ys[j] ? yi - ys[j] : ys[j] - yi;
-        const ayFactor = 1 - ady * invReach;
-        if (ayFactor > 0) cost += COST.align * (1 - adx * INV_ALIGN) * ayFactor;
-      }
-      const jx0 = ax0[j];
-      if (iax1 <= jx0) continue;
-      const jx1 = ax1[j];
-      if (jx1 <= iax0) continue;
-      const jy0 = ay0[j];
-      if (iay1 <= jy0) continue;
-      const jy1 = ay1[j];
-      if (jy1 <= iay0) continue;
-      const ox = (iax1 < jx1 ? iax1 : jx1) - (iax0 > jx0 ? iax0 : jx0);
-      const oy = (iay1 < jy1 ? iay1 : jy1) - (iay0 > jy0 ? iay0 : jy0);
-      cost += COST.crowd + (ox < oy ? ox : oy) * 10;
-    }
-
-    let out = 0;
-    if (rx0 > iax0) out += rx0 - iax0;
-    if (iax1 > rx1) out += iax1 - rx1;
-    if (ry0 > iay0) out += ry0 - iay0;
-    if (iay1 > ry1) out += iay1 - ry1;
-    cost += hold * out;
     return cost;
   };
 
-  let bestCost = 0;
-  for (let i = 0; i < count; i += 1) bestCost += local(i);
-  bestXs.set(xs);
-  bestYs.set(ys);
-  let current = bestCost;
-
-  const steps = Math.min(6_000, 140 * count);
-  let temperature = 300 * heat;
-  const cooling = Math.pow(0.5 / temperature, 1 / steps);
-  const invSteps = 1 / steps;
-  for (let step = 0; step < steps; step += 1, temperature *= cooling) {
-    const i = Math.floor(random() * count);
-    const before = local(i);
-    const ox = xs[i];
-    const oy = ys[i];
-    saveIncident(i);
-    const reach = ideal * (0.6 * heat * (1 - step * invSteps) + 0.04);
-    const degI = incStart[i + 1] - incStart[i];
-    if (degI > 0 && random() < 0.3 * heat) {
-      const p = incStart[i] + Math.floor(random() * degI);
-      const o = incOther[p];
-      const down = ideal * (0.5 + random() * 0.7) * (random() < 0.5 ? -1 : 1);
-      place(i, xs[o] + (random() - 0.5) * 2 * Math.abs(down), ys[o] + down);
-    } else {
-      place(i, ox + (random() * 2 - 1) * reach, oy + (random() * 2 - 1) * reach);
-    }
-    const delta = local(i) - before;
-    const accept =
-      delta <= 0 || (delta < temperature * 18 && random() < Math.exp(-delta / temperature));
-    if (accept) {
-      current += delta;
-      if (current < bestCost - 1e-6) {
-        bestCost = current;
-        bestXs.set(xs);
-        bestYs.set(ys);
-      }
-    } else {
-      restoreNodeAndIncident(i, ox, oy);
-    }
-  }
-  for (let i = 0; i < count; i += 1) {
-    xs[i] = bestXs[i];
-    ys[i] = bestYs[i];
-    wx0[i] = xs[i] + wOffX0[i];
-    wy0[i] = ys[i] + wOffY0[i];
-    wx1[i] = xs[i] + wOffX1[i];
-    wy1[i] = ys[i] + wOffY1[i];
-    ax0[i] = xs[i] + aOffX0[i];
-    ay0[i] = ys[i] + aOffY0[i];
-    ax1[i] = xs[i] + aOffX1[i];
-    ay1[i] = ys[i] + aOffY1[i];
-  }
-  for (let e = 0; e < edgeCount; e += 1) updateEdge(e);
+  const local = (i: number): number => {
+    const pre = preEdgeCost(i, xs[i], ys[i], Infinity);
+    return postEdgeCost(i, pre, Infinity);
+  };
 
   const flawedFlag = new Uint8Array(count);
+  const flawedList = new Int32Array(count);
+  let flawedCount = 0;
   const findFlawed = (): number => {
     flawedFlag.fill(0);
     for (let e = 0; e < edgeCount; e += 1) {
@@ -923,65 +924,179 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
         }
       }
     }
-    let total = 0;
-    for (let i = 0; i < count; i += 1) total += flawedFlag[i];
-    return total;
+    flawedCount = 0;
+    for (let i = 0; i < count; i += 1) {
+      if (flawedFlag[i]) flawedList[flawedCount++] = i;
+    }
+    return flawedCount;
   };
 
-  // Ring & neighbour spot search on remaining flawed dots.
-  // Stops immediately as soon as a full round finds zero improvements.
-  for (let round = 0; round < 12; round += 1) {
-    if (findFlawed() === 0) break;
-    let roundImproved = false;
-    for (let i = 0; i < count; i += 1) {
-      if (!flawedFlag[i]) continue;
+  let bestCost = 0;
+  for (let i = 0; i < count; i += 1) bestCost += local(i);
+  bestXs.set(xs);
+  bestYs.set(ys);
+  let current = bestCost;
+  const initialFlaws = findFlawed();
+
+  // Exact branch-and-bound Metropolis SA:
+  // Pre-draw the acceptance slack `-T * ln(u)` so `before + slack` is the exact
+  // upper bound on `newCost`. Any candidate exceeding that bound during
+  // room/crowding/stranger-edge checks exits immediately without ever calling
+  // `updateEdge` or crossing scans! Focus 75% of steps on flawed nodes.
+  const steps =
+    initialFlaws === 0 && heat < 1
+      ? 0
+      : initialFlaws === 0
+        ? Math.min(48, 4 * count)
+        : heat < 1
+          ? Math.min(120, Math.max(40, 2 * count))
+          : Math.min(480, Math.max(80, 14 * count));
+  let temperature = 260 * heat;
+  const cooling = steps > 0 ? Math.pow(0.5 / temperature, 1 / steps) : 1;
+  const invSteps = steps > 0 ? 1 / steps : 1;
+  const refreshEvery = Math.max(12, count >> 1);
+  for (let step = 0; step < steps; step += 1, temperature *= cooling) {
+    if (step > 0 && step % refreshEvery === 0) findFlawed();
+    const i =
+      flawedCount > 0 && random() < 0.75
+        ? flawedList[Math.floor(random() * flawedCount)]
+        : Math.floor(random() * count);
+    const before = local(i);
+    const ox = xs[i];
+    const oy = ys[i];
+    const reach = ideal * (0.6 * heat * (1 - step * invSteps) + 0.04);
+    const degI = incStart[i + 1] - incStart[i];
+    let nx: number;
+    let ny: number;
+    if (degI > 0 && random() < 0.4 * heat) {
+      const p = incStart[i] + Math.floor(random() * degI);
+      const o = incOther[p];
+      const down = ideal * (0.5 + random() * 0.7) * (random() < 0.5 ? -1 : 1);
+      nx = xs[o] + (random() - 0.5) * 2 * Math.abs(down);
+      ny = ys[o] + down;
+    } else {
+      nx = ox + (random() * 2 - 1) * reach;
+      ny = oy + (random() * 2 - 1) * reach;
+    }
+
+    const u = random();
+    const slack = u > 1e-12 ? -temperature * Math.log(u) : temperature * 18;
+    const limit = before + (slack < temperature * 18 ? slack : temperature * 18);
+
+    // Pre-edge pruning before mutating node or incident edges!
+    const pre = preEdgeCost(i, nx, ny, limit);
+    if (pre >= limit) continue;
+
+    saveIncident(i);
+    place(i, nx, ny);
+    const after = postEdgeCost(i, pre, limit);
+    if (after < limit) {
+      current += after - before;
+      if (current < bestCost - 1e-6) {
+        bestCost = current;
+        bestXs.set(xs);
+        bestYs.set(ys);
+      }
+    } else {
+      restoreNodeAndIncident(i, ox, oy);
+    }
+  }
+
+  for (let i = 0; i < count; i += 1) {
+    xs[i] = bestXs[i];
+    ys[i] = bestYs[i];
+    wx0[i] = xs[i] + wOffX0[i];
+    wy0[i] = ys[i] + wOffY0[i];
+    wx1[i] = xs[i] + wOffX1[i];
+    wy1[i] = ys[i] + wOffY1[i];
+    ax0[i] = xs[i] + aOffX0[i];
+    ay0[i] = ys[i] + aOffY0[i];
+    ax1[i] = xs[i] + aOffX1[i];
+    ay1[i] = ys[i] + aOffY1[i];
+  }
+  for (let e = 0; e < edgeCount; e += 1) updateEdge(e);
+
+  // Flaw-resolving ring & neighbour spot search with pre-edge branch-and-bound.
+  // Saves incident edges ONCE per dot (preEdgeCost never reads node `i` or its
+  // incident edges) and stops as soon as a round clears no additional flaws.
+  const maxRounds = heat < 1 ? 1 : 4;
+  const ringStep = heat < 1 ? 2 : 1;
+  for (let round = 0; round < maxRounds; round += 1) {
+    const flawsBefore = findFlawed();
+    if (flawsBefore === 0) break;
+    let clearedHardFlaw = false;
+    for (let fIdx = 0; fIdx < flawedCount; fIdx += 1) {
+      const i = flawedList[fIdx];
       const ox = xs[i];
       const oy = ys[i];
-      let spotBestCost = local(i);
+      const startCost = local(i);
+      let spotBestCost = startCost;
       let spotBestX = ox;
       let spotBestY = oy;
       let moved = false;
+      let dirty = false;
+      saveIncident(i);
+
       for (let r = 0; r < RING_RADII.length; r += 1) {
         const radius = RING_RADII[r];
-        for (let k = 0; k < 16; k += 1) {
+        for (let k = 0; k < RING_ANGLES; k += ringStep) {
           const sx = ox + RING_COS[k] * radius;
           const sy = oy + RING_SIN[k] * radius;
+          const limit = spotBestCost - 1e-6;
+          const pre = preEdgeCost(i, sx, sy, limit);
+          if (pre >= limit) continue;
           place(i, sx, sy);
-          const cost = local(i);
-          if (cost < spotBestCost - 1e-6) {
+          dirty = true;
+          const cost = postEdgeCost(i, pre, limit);
+          if (cost < limit) {
             spotBestCost = cost;
             spotBestX = sx;
             spotBestY = sy;
             moved = true;
           }
         }
+        if (spotBestCost < COST.hit) break;
       }
-      const start = incStart[i];
-      const end = incStart[i + 1];
-      for (let p = start; p < end; p += 1) {
-        const o = incOther[p];
-        const xso = xs[o];
-        const yso = ys[o];
-        for (let d = 0; d < NEIGHBOUR_DOWN.length; d += 1) {
-          const sy = yso + NEIGHBOUR_DOWN[d] * ideal;
-          for (let a = 0; a < NEIGHBOUR_ACROSS.length; a += 1) {
-            const sx = xso + NEIGHBOUR_ACROSS[a] * ideal;
-            place(i, sx, sy);
-            const cost = local(i);
-            if (cost < spotBestCost - 1e-6) {
-              spotBestCost = cost;
-              spotBestX = sx;
-              spotBestY = sy;
-              moved = true;
+
+      if (spotBestCost >= COST.hit) {
+        const start = incStart[i];
+        const end = incStart[i + 1];
+        for (let p = start; p < end; p += 1) {
+          const o = incOther[p];
+          const xso = xs[o];
+          const yso = ys[o];
+          for (let d = 0; d < NEIGHBOUR_DOWN.length; d += 1) {
+            const sy = yso + NEIGHBOUR_DOWN[d] * ideal;
+            for (let a = 0; a < NEIGHBOUR_ACROSS.length; a += 1) {
+              const sx = xso + NEIGHBOUR_ACROSS[a] * ideal;
+              const limit = spotBestCost - 1e-6;
+              const pre = preEdgeCost(i, sx, sy, limit);
+              if (pre >= limit) continue;
+              place(i, sx, sy);
+              dirty = true;
+              const cost = postEdgeCost(i, pre, limit);
+              if (cost < limit) {
+                spotBestCost = cost;
+                spotBestX = sx;
+                spotBestY = sy;
+                moved = true;
+              }
             }
           }
+          if (spotBestCost < COST.hit) break;
         }
       }
-      place(i, spotBestX, spotBestY);
-      if (moved) roundImproved = true;
+
+      if (moved) {
+        place(i, spotBestX, spotBestY);
+        if (startCost - spotBestCost >= COST.hit * 0.5) clearedHardFlaw = true;
+      } else if (dirty) {
+        restoreNodeAndIncident(i, ox, oy);
+      }
     }
-    if (!roundImproved) break;
+    if (!clearedHardFlaw) break;
   }
+
   for (let i = 0; i < count; i += 1) {
     nodes[i].x = xs[i];
     nodes[i].y = ys[i];
@@ -1020,9 +1135,9 @@ function arrange(nodes: LayoutNode[], links: LayoutLink[], room: Box): Pair[] {
   const chargeStrength = -spacing * 1.2;
   const xStrength = 0.05;
   const yStrength = 0.05 * Math.min(3, (rx1 - rx0) / (ry1 - ry0));
-  const velocityDecay = 0.6; // d3-force default (1 - 0.4)
-  const alphaDecay = 0.03;
-  const alphaMin = 0.002;
+  const velocityDecay = 0.6;
+  const alphaDecay = 0.06;
+  const alphaMin = 0.01;
 
   let alpha = 1;
   let tick = 0;
@@ -1038,7 +1153,7 @@ function arrange(nodes: LayoutNode[], links: LayoutLink[], room: Box): Pair[] {
       const b = endB[e];
       let dx = xs[b] + vx[b] - xs[a] - vx[a];
       let dy = ys[b] + vy[b] - ys[a] - vy[a];
-      let l = Math.hypot(dx, dy);
+      let l = Math.sqrt(dx * dx + dy * dy);
       if (l < 1e-6) {
         dx = 1e-3;
         dy = 1e-3;
@@ -1055,7 +1170,7 @@ function arrange(nodes: LayoutNode[], links: LayoutLink[], room: Box): Pair[] {
       vy[a] += fy * aBias;
     }
 
-    // 2. Pairwise charge repulsion (zero-alloc flat loop, ~10x faster than quadtree for clusters)
+    // 2. Pairwise charge repulsion
     const chargeAlpha = chargeStrength * alpha;
     for (let i = 0; i < count; i += 1) {
       const xi = xs[i];
@@ -1087,9 +1202,9 @@ function arrange(nodes: LayoutNode[], links: LayoutLink[], room: Box): Pair[] {
       vy[i] += (cy - ys[i]) * ya;
     }
 
-    // 4. Lines, names, room
-    clearLinesFlat(st, 0.2, g);
-    separateFlat(st, 0.35, g);
+    // 4. Lines, names, room (clearLines runs every other tick while growing)
+    if (tick >= GROW_TICKS || (tick & 1) === 0) clearLinesFlat(st, 0.28, g);
+    separateFlat(st, 0.4, g);
     containFlat(st, rx0, ry0, rx1, ry1, g);
 
     // 5. Integrate
@@ -1113,10 +1228,10 @@ function arrange(nodes: LayoutNode[], links: LayoutLink[], room: Box): Pair[] {
     }
     return lineHits > 0 || touched || clamped;
   };
-  for (let pass = 1; pass <= 120; pass += 1) {
+  for (let pass = 1; pass <= 48; pass += 1) {
     if (!step(true)) break;
   }
-  for (let pass = 0; pass < 160 && step(false); pass += 1);
+  for (let pass = 0; pass < 40 && step(false); pass += 1);
 
   for (let i = 0; i < count; i += 1) {
     nodes[i].x = xs[i];
@@ -1184,36 +1299,51 @@ function untidiness(nodes: LayoutNode[], pairs: Pair[], spacing: number): number
 
   const endA = new Int32Array(edgeCount);
   const endB = new Int32Array(edgeCount);
-  const outDx: number[][] = Array.from({ length: count }, () => []);
-  const outDy: number[][] = Array.from({ length: count }, () => []);
+  const deg = new Int32Array(count);
   for (let e = 0; e < edgeCount; e += 1) {
     const a = index.get(pairs[e][0]) ?? 0;
     const b = index.get(pairs[e][1]) ?? 0;
     endA[e] = a;
     endB[e] = b;
+    deg[a] += 1;
+    deg[b] += 1;
+  }
+  const incStart = new Int32Array(count + 1);
+  for (let i = 0; i < count; i += 1) incStart[i + 1] = incStart[i] + deg[i];
+  const outDx = new Float64Array(edgeCount * 2);
+  const outDy = new Float64Array(edgeCount * 2);
+  const cur = new Int32Array(count);
+  cur.set(incStart.subarray(0, count));
+  for (let e = 0; e < edgeCount; e += 1) {
+    const a = endA[e];
+    const b = endB[e];
     const dx = xs[b] - xs[a];
     const dy = ys[b] - ys[a];
-    outDx[a].push(dx);
-    outDy[a].push(dy);
-    outDx[b].push(-dx);
-    outDy[b].push(-dy);
+    const pa = cur[a]++;
+    outDx[pa] = dx;
+    outDy[pa] = dy;
+    const pb = cur[b]++;
+    outDx[pb] = -dx;
+    outDy[pb] = -dy;
   }
   for (let v = 0; v < count; v += 1) {
-    const dxs = outDx[v];
-    const dys = outDy[v];
+    const start = incStart[v];
+    const end = incStart[v + 1];
     let run = 0;
-    for (let a = 0; a < dxs.length; a += 1) {
-      const ady = dys[a];
-      const aUp = 1 - Math.abs(dxs[a]) / (Math.abs(ady) * RUN_LEAN || 1e-9);
+    for (let a = start; a < end; a += 1) {
+      const ady = outDy[a];
+      const adx = outDx[a];
+      const aUp = 1 - (adx < 0 ? -adx : adx) / ((ady < 0 ? -ady : ady) * RUN_LEAN || 1e-9);
       if (aUp <= 0) continue;
-      for (let b = a + 1; b < dxs.length; b += 1) {
-        const bdy = dys[b];
+      for (let b = a + 1; b < end; b += 1) {
+        const bdy = outDy[b];
         if (ady * bdy >= 0) continue;
-        const bUp = 1 - Math.abs(dxs[b]) / (Math.abs(bdy) * RUN_LEAN || 1e-9);
+        const bdx = outDx[b];
+        const bUp = 1 - (bdx < 0 ? -bdx : bdx) / ((bdy < 0 ? -bdy : bdy) * RUN_LEAN || 1e-9);
         if (bUp > 0) run += COST.run * aUp * bUp;
       }
     }
-    total += run / 8;
+    total += run * 0.125;
   }
 
   const invSpacing = 1 / spacing;
@@ -1224,7 +1354,9 @@ function untidiness(nodes: LayoutNode[], pairs: Pair[], spacing: number): number
     const ay = ys[a];
     const bx = xs[b];
     const by = ys[b];
-    total += Math.hypot(bx - ax, by - ay) * invSpacing;
+    const edx = bx - ax;
+    const edy = by - ay;
+    total += Math.sqrt(edx * edx + edy * edy) * invSpacing;
     for (let k = i + 1; k < edgeCount; k += 1) {
       const c = endA[k];
       const d = endB[k];
@@ -1268,44 +1400,63 @@ function untidiness(nodes: LayoutNode[], pairs: Pair[], spacing: number): number
 // Lays one group out in screen pixels, so every name's real size takes part:
 // its dots spread through a room of the given shape, sized to what they
 // carry, until each name has its own space, clear of other names, other dots
-// and the lines. It's laid out from a few starting points; the tidiest are
-// refined and the cleanest kept.
+// and the lines.
 function layoutCluster(ids: string[], links: LayoutLink[], shapes: Shape[], aspect: number): Cluster {
-  const boxes = shapes.map(nodeBox);
+  const nCount = ids.length;
   let needed = 0;
   let maxW = 0;
   let maxH = 0;
-  for (let i = 0; i < boxes.length; i += 1) {
-    const bw = boxes[i].x1 - boxes[i].x0 + CLEARANCE;
-    const bh = boxes[i].y1 - boxes[i].y0 + CLEARANCE;
+  for (let i = 0; i < nCount; i += 1) {
+    const nb = nodeBox(shapes[i]);
+    const bw = nb.x1 - nb.x0 + CLEARANCE;
+    const bh = nb.y1 - nb.y0 + CLEARANCE;
     needed += bw * bh;
     if (bw > maxW) maxW = bw;
-    if (boxes[i].y1 - boxes[i].y0 > maxH) maxH = boxes[i].y1 - boxes[i].y0;
+    if (nb.y1 - nb.y0 > maxH) maxH = nb.y1 - nb.y0;
   }
   needed *= PACKING;
   const width = Math.max(maxW, Math.sqrt(needed * aspect));
   const room: Box = { x0: 0, y0: 0, x1: width, y1: Math.max(maxH, needed / width) };
-  const spacing = Math.sqrt((room.x1 * room.y1) / ids.length);
+  const spacing = Math.sqrt((room.x1 * room.y1) / nCount);
 
-  const attempts = ids.length <= 40 ? ATTEMPTS : ids.length <= 120 ? 3 : 1;
-  const runs = Array.from({ length: attempts }, (_, attempt) => {
-    const nodes = ids.map<LayoutNode>((id, i) => {
-      const value = hash(`${attempt}:${id}`);
+  const attempts = nCount <= 40 ? ATTEMPTS : 1;
+  let bestRun: { attempt: number; nodes: LayoutNode[]; pairs: Pair[]; score: number } | undefined;
+  let runnerUp: { attempt: number; nodes: LayoutNode[]; pairs: Pair[]; score: number } | undefined;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    const nodes: LayoutNode[] = new Array(nCount);
+    for (let i = 0; i < nCount; i += 1) {
+      const value = hash(`${attempt}:${ids[i]}`);
       const angle = ((value % 3_600) / 3_600) * Math.PI * 2;
       const reach = 0.1 + (((value >>> 12) % 1_000) / 1_000) * 0.3;
-      return {
-        id,
-        ...shapes[i],
+      const shape = shapes[i];
+      nodes[i] = {
+        id: ids[i],
+        r: shape.r,
+        lines: shape.lines,
+        w: shape.w,
+        h: shape.h,
+        voice: shape.voice,
         x: room.x1 * 0.5 + Math.cos(angle) * reach * room.x1,
         y: room.y1 * 0.5 + Math.sin(angle) * reach * room.y1,
       };
-    });
+    }
     const pairs = arrange(nodes, links, room);
-    return { attempt, nodes, pairs, score: untidiness(nodes, pairs, spacing) };
-  });
-  const finalists = runs.sort((a, b) => a.score - b.score).slice(0, ids.length <= 40 ? FINALISTS : 1);
+    const score = untidiness(nodes, pairs, spacing);
+    const run = { attempt, nodes, pairs, score };
+    if (!bestRun || score < bestRun.score) {
+      runnerUp = bestRun;
+      bestRun = run;
+    } else if (!runnerUp || score < runnerUp.score) {
+      runnerUp = run;
+    }
+    // If attempt 0 already settled cleanly (no overlaps or edge hits), skip extra attempts.
+    if (attempt === 0 && score < 18) break;
+  }
+
   let best: { nodes: LayoutNode[]; score: number; flaws: number } | undefined;
-  for (const { attempt, nodes, pairs } of finalists) {
+  const finalists = runnerUp && nCount <= 16 ? [bestRun!, runnerUp] : [bestRun!];
+  for (let f = 0; f < finalists.length; f += 1) {
+    const { attempt, nodes, pairs } = finalists[f];
     const flaws = refine(nodes, pairs, { ideal: spacing * 0.45, seed: hash(`${attempt}:${aspect}`), room, hold: 2, heat: 1 });
     const score = flaws * 100 + untidiness(nodes, pairs, spacing);
     if (!best || score < best.score) best = { nodes, score, flaws };
