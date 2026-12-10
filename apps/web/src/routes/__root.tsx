@@ -12,7 +12,7 @@ import { FindSheet } from "../features/search/FindSheet";
 import { EnsureSettings } from "../features/settings/useEnsureSettings";
 import { orderRows } from "../features/thoughts/format";
 import { useRailAllowed } from "../features/thoughts/railPresence";
-import { useCachedQuery } from "../features/thoughts/useCachedQuery";
+import { useCollection } from "../features/thoughts/useCollection";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
 import { useToday } from "../features/thoughts/useToday";
 import { ConnectionNote } from "../features/ui/ConnectionNote";
@@ -49,14 +49,9 @@ const FROM_HOME = {};
 // steps through the exact same ordered list as the Rail.
 const NarrowKeyboard = memo(function NarrowKeyboard() {
   const navigate = useNavigate();
-  const { isAuthenticated } = useConvexAuth();
   const { dayStart: now, date } = useToday();
   const prewarm = useThoughtPrewarm();
-  const data = useCachedQuery(
-    api.thoughts.collection,
-    isAuthenticated ? { date } : "skip",
-    `collection:${date}`,
-  );
+  const data = useCollection(date);
   const activeId = useRouterState({
     select: (s) =>
       (s.matches.find((match) => match.routeId === "/thought/$thoughtId")
@@ -178,9 +173,9 @@ function Root() {
         <Suspense fallback={null}>
           <Rail />
         </Suspense>
-      ) : (
+      ) : page !== undefined && RAIL_PAGES.has(page) ? (
         <NarrowKeyboard />
-      )}
+      ) : null}
       <Outlet />
       <FindSheet />
       <HoldLayer />
