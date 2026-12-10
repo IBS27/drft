@@ -1,19 +1,31 @@
 import ClerkKit
+import Observation
 import SwiftUI
+
+/// Isolated drag offset state so 120Hz pull-down frames move the Capture
+/// overlay without invalidating `RootView`, `ShelfView`, or `CaptureView`.
+@MainActor
+@Observable
+private final class CaptureDragState {
+    var offset: CGFloat = 0
+    var isDragging: Bool { offset > 0 }
+}
 
 struct RootView: View {
     @Environment(Clerk.self) private var clerk
     @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject var authService: AuthService
-    @ObservedObject var convexService: ConvexService
+    let authService: AuthService
+    let convexService: ConvexService
     let captureQueue: CaptureQueue
     let captureFocusRequest: Int
     @State private var hasEnteredCapture = false
     @State private var cameFromBackground = false
     @State private var captureIsPresented = true
-    @State private var captureDragOffset: CGFloat = 0
+    @State private var captureDrag = CaptureDragState()
     @State private var captureIsIdle = false
     @State private var timeZoneID = TimeZone.current.identifier
+    @State private var lastSyncedSettings: SettingsSyncSnapshot?
+    @State private var fullScreenHeight: CGFloat = 1_000
 
     var body: some View {
         Group {
@@ -28,9 +40,6 @@ struct RootView: View {
             } else {
                 SignInView()
             }
-        }
-        .task {
-            authService.load()
         }
         .onChange(of: clerk.isLoaded) { _, _ in
             authService.load()
@@ -74,13 +83,25 @@ struct RootView: View {
         .task(id: SettingsSyncKey(
             userID: convexService.authenticatedUserID,
             isActive: scenePhase == .active,
-            timeZoneID: timeZoneID
+            timeZoneID: timeZoneID,
+            email: authService.email
         )) {
-            guard convexService.authenticatedUserID != nil, scenePhase == .active else { return }
-            try? await convexService.ensureSettings(
-                timezone: timeZoneID,
+            guard let userID = convexService.authenticatedUserID, scenePhase == .active else { return }
+            let snapshot = SettingsSyncSnapshot(
+                userID: userID,
+                timeZoneID: timeZoneID,
                 email: authService.email
             )
+            guard snapshot != lastSyncedSettings else { return }
+            do {
+                try await convexService.ensureSettings(
+                    timezone: timeZoneID,
+                    email: authService.email
+                )
+                lastSyncedSettings = snapshot
+            } catch {
+                // Retry on the next active transition or sign-in.
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
             refreshTimeZone()
@@ -107,15 +128,20 @@ struct RootView: View {
     }
 
     private var captureAndShelf: some View {
-        GeometryReader { geometry in
-            ZStack {
-                ShelfView(
-                    authService: authService,
-                    convexService: convexService,
-                    isVisible: !captureIsPresented || captureDragOffset > 0,
-                    onCatchThought: presentCapture
-                )
+        ZStack {
+            ShelfVisibilityHost(
+                captureIsPresented: captureIsPresented,
+                captureDrag: captureDrag,
+                authService: authService,
+                convexService: convexService,
+                onCatchThought: presentCapture
+            )
 
+            CaptureDragHost(
+                captureIsPresented: captureIsPresented,
+                offscreenOffset: fullScreenHeight + 24,
+                captureDrag: captureDrag
+            ) {
                 CaptureView(
                     captureQueue: captureQueue,
                     authService: authService,
@@ -126,24 +152,27 @@ struct RootView: View {
                     onRevealShelf: revealShelf,
                     onIdleChanged: { captureIsIdle = $0 }
                 )
-                .offset(
-                    y: captureIsPresented
-                        ? captureDragOffset
-                        : geometry.size.height + geometry.safeAreaInsets.bottom + 24
-                )
-                .allowsHitTesting(captureIsPresented)
-                .zIndex(1)
-
-                if asksAboutConnections {
-                    ConnectionsConsentView(convexService: convexService)
-                        .transition(.opacity)
-                        .zIndex(2)
-                }
             }
-            .animation(.easeInOut(duration: 0.3), value: asksAboutConnections)
-            .clipped()
+            .allowsHitTesting(captureIsPresented)
+            .zIndex(1)
+
+            if asksAboutConnections {
+                ConnectionsConsentView(convexService: convexService)
+                    .transition(.opacity)
+                    .zIndex(2)
+            }
         }
-        .background(Stillness.page)
+        .animation(.easeInOut(duration: 0.3), value: asksAboutConnections)
+        .clipped()
+        .background {
+            Stillness.page
+                .ignoresSafeArea()
+                .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+                    if height > 0, abs(height - fullScreenHeight) > 0.5 {
+                        fullScreenHeight = height
+                    }
+                }
+        }
     }
 
     // Asked once the server confirms it never has been, and only over idle
@@ -158,11 +187,12 @@ struct RootView: View {
 
     private func updateCaptureDrag(_ offset: CGFloat) {
         if offset == 0 {
+            guard captureDrag.offset != 0 else { return }
             withAnimation(.spring(response: 0.3, dampingFraction: 0.9)) {
-                captureDragOffset = 0
+                captureDrag.offset = 0
             }
         } else {
-            captureDragOffset = offset
+            captureDrag.offset = offset
         }
     }
 
@@ -170,21 +200,70 @@ struct RootView: View {
         // The system timezone is cached per process; drop it so a change
         // made while drft was suspended is read fresh.
         NSTimeZone.resetSystemTimeZone()
-        timeZoneID = TimeZone.current.identifier
+        ShelfFormatting.invalidateEnvironmentCache()
+        let currentID = TimeZone.current.identifier
+        if timeZoneID != currentID {
+            timeZoneID = currentID
+        }
     }
 
     private func revealShelf() {
         withAnimation(.easeInOut(duration: 0.34)) {
             captureIsPresented = false
-            captureDragOffset = 0
+            captureDrag.offset = 0
         }
     }
 
     private func presentCapture() {
-        captureDragOffset = 0
+        captureDrag.offset = 0
         withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) {
             captureIsPresented = true
         }
+    }
+}
+
+/// Reads only the boolean `isDragging` edge so `ShelfView` is toggled once on
+/// drag start/end rather than on every 120Hz frame.
+private struct ShelfVisibilityHost: View {
+    let captureIsPresented: Bool
+    let captureDrag: CaptureDragState
+    let authService: AuthService
+    let convexService: ConvexService
+    let onCatchThought: () -> Void
+
+    var body: some View {
+        ShelfView(
+            authService: authService,
+            convexService: convexService,
+            isVisible: !captureIsPresented || captureDrag.isDragging,
+            onCatchThought: onCatchThought
+        )
+    }
+}
+
+/// Applies the live vertical offset to an already-built `CaptureView` so
+/// dragging updates only the layer transform without re-evaluating `CaptureView.body`.
+private struct CaptureDragHost<Content: View>: View {
+    let captureIsPresented: Bool
+    let offscreenOffset: CGFloat
+    let captureDrag: CaptureDragState
+    let content: Content
+
+    init(
+        captureIsPresented: Bool,
+        offscreenOffset: CGFloat,
+        captureDrag: CaptureDragState,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.captureIsPresented = captureIsPresented
+        self.offscreenOffset = offscreenOffset
+        self.captureDrag = captureDrag
+        self.content = content()
+    }
+
+    var body: some View {
+        content
+            .offset(y: captureIsPresented ? captureDrag.offset : offscreenOffset)
     }
 }
 
@@ -192,4 +271,11 @@ private struct SettingsSyncKey: Equatable {
     let userID: String?
     let isActive: Bool
     let timeZoneID: String
+    let email: String?
+}
+
+private struct SettingsSyncSnapshot: Equatable {
+    let userID: String
+    let timeZoneID: String
+    let email: String?
 }

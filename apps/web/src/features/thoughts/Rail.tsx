@@ -1,15 +1,5 @@
-import {
-  ArrowBendUpLeft,
-  BookmarkSimple,
-  CaretDown,
-  GearSix,
-  Graph,
-  MagnifyingGlass,
-  Moon,
-  PencilSimpleLine,
-} from "@phosphor-icons/react";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useConvexAuth } from "convex/react";
+import { useConvex, useConvexAuth, useQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
@@ -20,16 +10,25 @@ import {
   useThoughtSearch,
   type Hit,
 } from "../search/useThoughtSearch";
+import {
+  ArrowBendUpLeft,
+  BookmarkSimple,
+  CaretDown,
+  GearSix,
+  Graph,
+  MagnifyingGlass,
+  Moon,
+  PencilSimpleLine,
+} from "../ui/Icons";
 import { Kbd } from "../ui/Kbd";
 import { Skeleton } from "../ui/Skeleton";
 import { Wordmark } from "../ui/Wordmark";
-import { ageLabel, clip, localDate, orderRows, type Group, GROUP_LABEL } from "./format";
+import { ageLabel, clip, orderRows, type Group, GROUP_LABEL } from "./format";
 import { useCachedQuery } from "./useCachedQuery";
 import { useCollection } from "./useCollection";
 import { useThoughtPrewarm } from "./useThoughtPrewarm";
+import { useToday } from "./useToday";
 
-// Carried on every move between thoughts while you came from the Held
-// page, so Esc and the way back keep returning there.
 type ThoughtSearch = { from?: "held" };
 const FROM_HELD: ThoughtSearch = { from: "held" };
 const FROM_HOME: ThoughtSearch = {};
@@ -41,29 +40,10 @@ type RailThought = {
   heldAt?: number;
 };
 
-// The edge rail (docs/vivid.html#ember): the collection stays in the
-// periphery while you sit with one thought, and at home too, where the
-// main area holds only capture. Today's returned thought sits on top as a
-// tinted "Back today" strip; the open thought is held by a deeper tint and
-// a vermilion bar.
-// Held thoughts carry a small bookmark; hovering a row offers to hold it
-// or let go without opening it. Held, Resting and Connections sit under
-// New thought; Settings is the gear beside the wordmark.
-// Also owns the collection's keyboard: j/k move between thoughts (j enters
-// the top from home), Esc returns to the door — home, or the Held page
-// when the thought was opened from there.
-// One rail serves every page (routes/__root): it stays mounted as you move
-// between them, so its rows, its scroll and an open find all stay put, and
-// it reads the open thought from the route. Below `desktop` it draws
-// nothing — the pages carry the collection there — but keeps the keyboard.
-export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
-  // Epoch milliseconds, not a Date: a primitive keeps the every-30s tick
-  // from invalidating the memo of every row it passes through.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
+// Desktop edge rail (mounted ONLY at >= 64rem so mobile browsers never run
+// rail hooks, subscriptions, or grouping).
+export const Rail = memo(function Rail() {
+  const { date, dayStart: now } = useToday();
   const activeId = useRouterState({
     select: (s) =>
       (s.matches.find((match) => match.routeId === "/thought/$thoughtId")
@@ -78,25 +58,49 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
       ),
   });
   const backTo = fromHeld ? "/held" : "/";
+  const convex = useConvex();
   const { isAuthenticated } = useConvexAuth();
-  const date = useMemo(() => localDate(now), [now]);
   const data = useCollection(date);
+  const [restingOpen, setRestingOpen] = useState(false);
+
+  // Only check whether ANY resting thought exists while collapsed (1 DB read);
+  // subscribe to the full up-to-500 resting list only when expanded.
+  const hasResting = useQuery(
+    api.thoughts.hasResting,
+    isAuthenticated && !restingOpen ? {} : "skip",
+  );
   const resting = useCachedQuery(
     api.thoughts.resting,
-    isAuthenticated ? {} : "skip",
+    isAuthenticated && restingOpen ? {} : "skip",
     "resting",
   );
+
+  const prewarmList = useCallback(
+    (which: "held" | "resting") => {
+      if (!isAuthenticated) return;
+      if (which === "held") {
+        convex.prewarmQuery({
+          query: api.thoughts.held,
+          args: {},
+          extendSubscriptionFor: 10_000,
+        });
+      } else {
+        convex.prewarmQuery({
+          query: api.thoughts.resting,
+          args: {},
+          extendSubscriptionFor: 10_000,
+        });
+      }
+    },
+    [convex, isAuthenticated],
+  );
+
   const toggleHold = useHold();
-  // On home the day's thought has the main column; the rail doesn't repeat it.
   const onHome = useRouterState({ select: (s) => s.location.pathname === "/" });
   const search = fromHeld ? FROM_HELD : FROM_HOME;
-  const [restingOpen, setRestingOpen] = useState(false);
   const navigate = useNavigate();
   const prewarm = useThoughtPrewarm();
 
-  // Find never leaves the rail: the button becomes the input in place,
-  // and while a query stands the collection below answers with hits
-  // instead of its groups. Esc (or ⌘K again) puts everything back.
   const [findOpen, setFindOpen] = useState(false);
   const [query, setQuery] = useState("");
   const { hits, active, setActive, onResultsKey } = useThoughtSearch(query);
@@ -105,17 +109,9 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
     setFindOpen(false);
     setQuery("");
   }, []);
-  // The rail is not drawn below desktop; a find left open across a resize
-  // would go on owning Esc and j/k from where no one can see it.
-  useEffect(() => {
-    if (!desktop) closeFind();
-  }, [desktop, closeFind]);
-  // Read through a ref, so moving between thoughts hands every row the
-  // same function and only the two rows that changed hands redraw.
+
   const activeRef = useRef(activeId);
-  useEffect(() => {
-    activeRef.current = activeId;
-  }, [activeId]);
+  activeRef.current = activeId;
   const prepareNavigation = useCallback(
     (thoughtId: Id<"thoughts">) => {
       if (activeRef.current) prewarm(activeRef.current);
@@ -136,13 +132,8 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
     [prepareNavigation, closeFind, navigate, search],
   );
 
-  // ⌘K toggles find, "/" opens it from anywhere outside a field — only
-  // while the rail is on screen; narrower, the sheet takes these keys
-  // (features/search/FindSheet).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!window.matchMedia("(min-width: 64rem)").matches) return;
-      // A sheet left open across a resize owns the keys until it closes.
       if (document.querySelector("[data-overlay]") !== null) return;
       const target = e.target as HTMLElement | null;
       const typing =
@@ -176,13 +167,9 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
     () => [
       ...(ordered.pinned ? [ordered.pinned._id] : []),
       ...ordered.groups.flatMap(({ rows }) => rows.map((t) => t._id)),
-      // Resting thoughts sit in the rail too, so the keyboard reaches
-      // them: j walks off the collection's end into the resting list, and
-      // k from a resting thought climbs back out. (Landing on one opens
-      // the collapsed section — see activeResting below.)
-      ...(resting?.map((t) => t._id) ?? []),
+      ...(restingOpen && resting ? resting.map((t) => t._id) : []),
     ],
-    [ordered, resting],
+    [ordered, resting, restingOpen],
   );
 
   useEffect(() => {
@@ -193,8 +180,6 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
         (target.tagName === "INPUT" || target.tagName === "TEXTAREA")
       )
         return;
-      // A sheet left open across a resize owns every key until it
-      // closes, wherever focus sits.
       if (document.querySelector("[data-overlay]") !== null) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") {
@@ -206,10 +191,7 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
         return;
       }
       if (e.key !== "j" && e.key !== "k") return;
-      // While find stands open the collection is hidden behind the
-      // hits, so j/k must not walk it — even with focus off the input.
       if (findOpen) return;
-      // At home nothing is active: j steps into the top of the collection.
       const i = activeId ? flat.indexOf(activeId) : -1;
       if (activeId && i === -1) return;
       const next = flat[i + (e.key === "j" ? 1 : -1)];
@@ -226,15 +208,12 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
     return () => window.removeEventListener("keydown", onKey);
   }, [flat, activeId, backTo, search, navigate, prepareNavigation, findOpen, closeFind]);
 
-  const activeResting =
-    resting?.some((thought) => thought._id === activeId) ?? false;
-  useEffect(() => {
-    if (activeResting) setRestingOpen(true);
-  }, [activeResting]);
-
-  if (!desktop) return null;
   const loading = data === undefined;
   const finding = findOpen && query.trim() !== "";
+  const showRestingToggle = restingOpen
+    ? (resting?.length ?? 0) > 0
+    : hasResting === true;
+
   return (
     <nav
       aria-label="workspace"
@@ -243,29 +222,35 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
     >
       <div className="flex flex-none flex-col gap-[18px] px-3 pt-6 pb-4">
         <div className="flex items-center justify-between">
-          <Link to="/" aria-label="drft, home" className="rounded-card px-3">
+          <Link to="/" className="pl-3">
             <Wordmark />
           </Link>
           <Link
             to="/settings"
             aria-label="Settings"
-            className="-my-1.5 flex size-8 items-center justify-center rounded-full text-[17px] text-pl transition-colors hover:bg-tint hover:text-ink aria-[current=page]:bg-line/55 aria-[current=page]:text-ink"
+            className="flex size-8 items-center justify-center rounded-full text-pt transition-colors hover:bg-tint hover:text-ink aria-[current=page]:bg-line/55 aria-[current=page]:text-ink"
           >
-            <GearSix aria-hidden="true" />
+            <GearSix aria-hidden="true" className="text-[17px]" />
           </Link>
         </div>
+
+        {/* Find sits inside the rail itself; clicking opens the field in place. */}
         {findOpen ? (
           <div
             data-rail-find
-            className="flex h-10 items-center gap-2.5 rounded-card bg-pg pr-2 pl-3 ring-1 ring-dot-edge ring-inset"
+            className="flex h-9 items-center gap-2 rounded-card bg-pg pr-1.5 pl-3 ring-1 ring-dot-edge ring-inset"
           >
-            <MagnifyingGlass aria-hidden="true" className="flex-none text-[16px] text-pt" />
+            <MagnifyingGlass aria-hidden="true" className="flex-none text-[15px] text-pt" />
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === "Escape") closeFind();
-                else onResultsKey(e, goHit);
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  closeFind();
+                } else {
+                  onResultsKey(e, goHit);
+                }
               }}
               autoFocus
               placeholder="Find a thought"
@@ -274,47 +259,49 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
               aria-expanded={finding}
               aria-controls={listboxId}
               aria-activedescendant={
-                finding && hits && hits[active]
-                  ? hitOptionId(listboxId, active)
-                  : undefined
+                hits && hits[active] ? hitOptionId(listboxId, active) : undefined
               }
               className="min-w-0 flex-1 bg-transparent text-[14px] text-ink outline-none placeholder:text-pl"
             />
-            <button
-              type="button"
-              onClick={closeFind}
-              aria-label="close find"
-              className="flex-none"
-            >
-              <Kbd className="bg-pg text-pt ring-1 ring-line ring-inset transition-colors hover:text-ink">
+            <button type="button" onClick={closeFind} aria-label="close find">
+              <Kbd className="bg-scr text-pt ring-1 ring-line ring-inset transition-colors hover:text-ink">
                 esc
               </Kbd>
             </button>
           </div>
         ) : (
           <button
-            data-rail-find
             type="button"
+            data-rail-find
             onClick={() => setFindOpen(true)}
-            className="flex h-10 items-center gap-2.5 rounded-card bg-pg pr-2 pl-3 text-left text-[14px] text-pl ring-1 ring-line ring-inset transition-shadow hover:ring-pl/50"
+            className="flex h-9 items-center gap-2 rounded-card bg-pg px-3 text-left text-[14px] text-pl ring-1 ring-line ring-inset transition-colors hover:text-ink hover:ring-pl/50"
           >
-            <MagnifyingGlass aria-hidden="true" className="flex-none text-[16px] text-pt" />
-            <span className="flex-1">Find a thought</span>
-            <Kbd className="bg-pg text-pt ring-1 ring-line ring-inset">⌘K</Kbd>
+            <MagnifyingGlass aria-hidden="true" className="flex-none text-[15px]" />
+            <span className="min-w-0 flex-1">Find…</span>
+            <Kbd className="text-pl">⌘K</Kbd>
           </button>
         )}
-        {/* The places sit with the controls, so the collection runs on to
-            the bottom edge like any list that keeps going. */}
-        <div className="-mt-2.5 flex flex-col">
-          <Link to="/" activeOptions={{ exact: true }} className={PLACE_BASE}>
+
+        <div className="flex flex-col gap-0.5">
+          <Link to="/" className={PLACE_BASE}>
             <PencilSimpleLine aria-hidden="true" className="text-[16px]" />
             New thought
           </Link>
-          <Link to="/held" className={PLACE}>
+          <Link
+            to="/held"
+            onPointerEnter={() => prewarmList("held")}
+            onFocus={() => prewarmList("held")}
+            className={PLACE}
+          >
             <BookmarkSimple aria-hidden="true" className="text-[16px]" />
             Held
           </Link>
-          <Link to="/resting" className={PLACE}>
+          <Link
+            to="/resting"
+            onPointerEnter={() => prewarmList("resting")}
+            onFocus={() => prewarmList("resting")}
+            className={PLACE}
+          >
             <Moon aria-hidden="true" className="text-[16px]" />
             Resting
           </Link>
@@ -327,99 +314,106 @@ export const Rail = memo(function Rail({ desktop }: { desktop: boolean }) {
 
       {/* Edge to edge with the search field and the cards below. */}
       <div aria-hidden="true" className="mx-3 h-px flex-none bg-line" />
-      <div
-        role="region"
-        aria-label="collection"
-        aria-busy={loading}
-        className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-10 [scrollbar-width:none] [mask-image:linear-gradient(to_bottom,#000_calc(100%-40px),transparent)]"
-      >
-        {finding ? (
-          <FindResults
-            query={query}
-            hits={hits}
-            active={active}
-            setActive={setActive}
-            now={now}
-            go={goHit}
-            prewarm={prepareNavigation}
-            listboxId={listboxId}
-          />
-        ) : loading ? (
-          <RailSkeleton />
-        ) : (
-          <>
-            {ordered.pinned && !onHome && (
-              <BackToday
-                id={ordered.pinned._id}
-                preview={ordered.pinned.preview}
-                heldAt={ordered.pinned.heldAt}
-                active={ordered.pinned._id === activeId}
-                prewarm={prepareNavigation}
-                search={search}
-              />
-            )}
-            {ordered.groups.map(({ group, rows }, gi) => (
-              <div key={group}>
-                <GroupHeader group={group} first={gi === 0 && !(ordered.pinned && !onHome)} />
-                {rows.map((t) => (
-                  <RailRow
-                    key={t._id}
-                    id={t._id}
-                    preview={t.preview}
-                    time={ageLabel(t.createdAt, now)}
-                    active={t._id === activeId}
-                    prewarm={prepareNavigation}
-                    search={search}
-                    heldAt={t.heldAt}
-                    toggleHold={toggleHold}
-                  />
-                ))}
-              </div>
-            ))}
-            {resting && resting.length > 0 && (
-              <div>
-                <button
-                  type="button"
-                  aria-expanded={restingOpen}
-                  aria-controls="rail-resting-thoughts"
-                  onClick={() => setRestingOpen((open) => !open)}
-                  className="mt-3 flex w-full items-center justify-between rounded-card px-3 py-2 text-left text-[13px] font-medium text-pt transition-colors hover:bg-tint hover:text-ink"
-                >
-                  <span>Resting thoughts</span>
-                  <CaretDown
-                    aria-hidden="true"
-                    className={`text-[14px] transition-transform motion-reduce:transition-none ${restingOpen ? "rotate-180" : ""}`}
-                  />
-                </button>
+      <div className="relative min-h-0 flex-1">
+        <div
+          role="region"
+          aria-label="collection"
+          aria-busy={loading}
+          className="h-full overflow-y-auto px-3 pt-4 pb-10 [scrollbar-width:none]"
+        >
+          {finding ? (
+            <FindResults
+              query={query}
+              hits={hits}
+              active={active}
+              setActive={setActive}
+              now={now}
+              go={goHit}
+              prewarm={prepareNavigation}
+              listboxId={listboxId}
+            />
+          ) : loading ? (
+            <RailSkeleton />
+          ) : (
+            <>
+              {ordered.pinned && !onHome && (
+                <BackToday
+                  id={ordered.pinned._id}
+                  preview={ordered.pinned.preview}
+                  heldAt={ordered.pinned.heldAt}
+                  active={ordered.pinned._id === activeId}
+                  prewarm={prepareNavigation}
+                  search={search}
+                />
+              )}
+              {ordered.groups.map(({ group, rows }, gi) => (
+                <div key={group}>
+                  <GroupHeader group={group} first={gi === 0 && !(ordered.pinned && !onHome)} />
+                  {rows.map((t) => (
+                    <RailRow
+                      key={t._id}
+                      id={t._id}
+                      preview={t.preview}
+                      time={ageLabel(t.createdAt, now)}
+                      active={t._id === activeId}
+                      prewarm={prepareNavigation}
+                      search={search}
+                      heldAt={t.heldAt}
+                      toggleHold={toggleHold}
+                    />
+                  ))}
+                </div>
+              ))}
+              {showRestingToggle && (
+                <div>
+                  <button
+                    type="button"
+                    aria-expanded={restingOpen}
+                    aria-controls="rail-resting-thoughts"
+                    onPointerEnter={() => prewarmList("resting")}
+                    onFocus={() => prewarmList("resting")}
+                    onClick={() => setRestingOpen((open) => !open)}
+                    className="mt-3 flex w-full items-center justify-between rounded-card px-3 py-2 text-left text-[13px] font-medium text-pt transition-colors hover:bg-tint hover:text-ink"
+                  >
+                    <span>Resting thoughts</span>
+                    <CaretDown
+                      aria-hidden="true"
+                      className={`text-[14px] transition-transform motion-reduce:transition-none ${restingOpen ? "rotate-180" : ""}`}
+                    />
+                  </button>
 
-                {restingOpen && (
-                  <div id="rail-resting-thoughts">
-                    {resting.map((thought) => (
-                      <RailRow
-                        key={thought._id}
-                        id={thought._id}
-                        preview={thought.preview}
-                        time={thought.restedAt ? ageLabel(thought.restedAt, now) : ""}
-                        active={thought._id === activeId}
-                        prewarm={prepareNavigation}
-                        search={search}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-          </>
-        )}
+                  {restingOpen && resting && (
+                    <div id="rail-resting-thoughts">
+                      {resting.map((thought) => (
+                        <RailRow
+                          key={thought._id}
+                          id={thought._id}
+                          preview={thought.preview}
+                          time={thought.restedAt ? ageLabel(thought.restedAt, now) : ""}
+                          active={thought._id === activeId}
+                          prewarm={prepareNavigation}
+                          search={search}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+        {/* Static bottom fade overlay avoids expensive per-frame scroll mask compositing. */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-rail to-transparent"
+        />
       </div>
-
     </nav>
   );
 });
 
+export default Rail;
 
-// The first heading sits close under the controls, so the list starts at
-// the same height whether or not the day's thought is above it.
 function GroupHeader({ group, first }: { group: Group; first: boolean }) {
   return (
     <div className={`px-3 pb-1.5 text-[13px] font-medium text-pl ${first ? "pt-2" : "pt-6"}`}>
@@ -428,13 +422,9 @@ function GroupHeader({ group, first }: { group: Group; first: boolean }) {
   );
 }
 
-// A place in the rail (New thought, Held, Resting, Connections).
-// New thought is home itself, so it never wears the "you are here" wash.
 const PLACE_BASE =
   "flex h-9 items-center gap-2.5 rounded-card px-3 text-[14.5px] text-ink transition-colors hover:bg-tint";
 const PLACE = `${PLACE_BASE} aria-[current=page]:bg-line/55 aria-[current=page]:font-medium aria-[current=page]:text-ink`;
-
-// The open row: a neutral wash, nothing louder.
 const ACTIVE_BAR = "bg-line/55";
 
 function RailSkeleton() {
@@ -450,10 +440,8 @@ function RailSkeleton() {
   );
 }
 
-// Varied lengths so the placeholder reads as thoughts, not as a table.
 const SKELETON_WIDTHS = ["w-[78%]", "w-[56%]", "w-[70%]", "w-[48%]", "w-[64%]"];
 
-// One rail row to the pixel: a 15px line box inside py-[9px], time at right.
 function RailSkeletonRow({ width }: { width: string }) {
   return (
     <div className="flex items-center gap-2.5 px-3 py-[9px]">
@@ -465,7 +453,6 @@ function RailSkeletonRow({ width }: { width: string }) {
   );
 }
 
-// Today's returned thought, held apart at the top of the rail.
 const BackToday = memo(function BackToday({
   id,
   preview,
@@ -507,14 +494,6 @@ const BackToday = memo(function BackToday({
   );
 });
 
-// Every prop is a plain value — the time a string, the thought its id and
-// its words — so memo holds a row still through the 30s tick and through
-// each fresh answer from the server (which arrives as all-new objects)
-// unless what the row shows has actually changed.
-// Collection rows can be held (`toggleHold`): a held row carries a small
-// bookmark, and on hover the time gives way to a button that holds or
-// lets go (h does the same on the focused or hovered row). Resting rows
-// can't be held.
 const RailRow = memo(function RailRow({
   id,
   preview,
@@ -544,11 +523,10 @@ const RailRow = memo(function RailRow({
       onPointerDown={() => prewarm(id)}
       onFocus={() => prewarm(id)}
       aria-current={active ? "page" : undefined}
-      className={`group/row relative flex items-baseline gap-4 rounded-card px-3 py-2 transition-colors ${
+      className={`cv-row group/row relative flex items-baseline gap-4 rounded-card px-3 py-2 transition-colors ${
         active ? ACTIVE_BAR : "hover:bg-tint"
       }`}
     >
-      {/* A step quieter than the page it sits beside; full ink when in hand. */}
       <span
         className={`line-clamp-2 min-w-0 flex-1 text-[14px] leading-[1.45] ${active ? "text-ink" : "text-pt group-hover/row:text-ink"}`}
       >
@@ -571,14 +549,12 @@ const RailRow = memo(function RailRow({
   if (!toggleHold) return link;
   return (
     <div
-      className="group relative"
+      className="cv-row group relative"
       data-hold-id={id}
       data-held-at={heldAt ?? ""}
       data-hold-notice=""
     >
       {link}
-      {/* Out of the tab order: the row's link already takes focus, and h
-          acts on it. */}
       <button
         type="button"
         tabIndex={-1}

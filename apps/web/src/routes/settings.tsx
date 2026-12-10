@@ -1,14 +1,25 @@
 import { SignOutButton, useUser } from "@clerk/clerk-react";
-import { ArrowUpRight, CaretDown, SignOut } from "@phosphor-icons/react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { clearRememberedSession } from "../features/auth/rememberedSession";
 import { DeleteAccount } from "../features/settings/DeleteAccount";
+import { ArrowUpRight, CaretDown, SignOut } from "../features/ui/Icons";
 import { PageHeader } from "../features/ui/PageHeader";
 
 export const Route = createFileRoute("/settings")({ component: Settings });
+
+const TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone;
+const TIMEZONE_CITY = TIMEZONE.split("/").pop()?.replaceAll("_", " ");
+const BASE_TIME_OPTIONS: ReadonlyArray<{ value: string; label: string }> = Array.from(
+  { length: 48 },
+  (_, i) => {
+    const hours = String(Math.floor(i / 2)).padStart(2, "0");
+    const value = `${hours}:${i % 2 === 0 ? "00" : "30"}`;
+    return { value, label: clockLabel(value) };
+  },
+);
 
 // Nearly empty by design: the daily email time is the only real
 // preference the product has. The server sends the email, so the time
@@ -33,14 +44,14 @@ function Settings() {
   // Never asked reads as off — nothing is sent until allowed.
   const connections = consent?.aiConnections ?? false;
 
-  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  // `undefined` is "not answered yet"; `null` is "no row — use the
-  // default". Until the answer lands the page keeps its shape and simply
-  // says nothing, rather than showing a time that may not be yours.
+  const timezone = TIMEZONE;
   const loaded = settings !== undefined;
   const shown = time ?? settings?.sendTime ?? (loaded ? "08:00" : "");
   const email =
     settings?.email ?? user?.primaryEmailAddress?.emailAddress ?? "";
+  const options = useMemo(() => timeOptions(shown), [shown]);
+
+  useEffect(() => () => window.clearTimeout(timer.current), []);
 
   const change = (value: string) => {
     if (!value) return;
@@ -91,7 +102,7 @@ function Settings() {
             </label>
             <div className="col-span-2 row-start-2 sm:col-span-1">
               <div className="mt-1 text-[14px] text-pretty text-pl">
-                One thought returns each morning, {timezone.split("/").pop()?.replaceAll("_", " ")} time
+                One thought returns each morning, {TIMEZONE_CITY} time
               </div>
               {failed && (
                 <div role="status" className="mt-1 text-[13px] text-dot-ink">
@@ -107,9 +118,9 @@ function Settings() {
                 onChange={(e) => change(e.target.value)}
                 className="h-8 cursor-pointer appearance-none rounded-full bg-pg pr-8 dark:bg-[color-mix(in_oklab,var(--scr)_88%,var(--ink))] pl-3.5 text-[14px] text-ink tabular-nums ring-1 ring-line outline-none ring-inset hover:ring-pl/50 focus-visible:ring-pl/50"
               >
-                {timeOptions(shown).map((value) => (
+                {options.map(({ value, label }) => (
                   <option key={value} value={value}>
-                    {clockLabel(value)}
+                    {label}
                   </option>
                 ))}
               </select>
@@ -179,13 +190,13 @@ function Settings() {
 
 // Every half hour of the day, plus the saved time if it falls between
 // (set to the minute on iOS), so the picker always shows what is stored.
-function timeOptions(current: string): string[] {
-  const options = Array.from({ length: 48 }, (_, i) => {
-    const hours = String(Math.floor(i / 2)).padStart(2, "0");
-    return `${hours}:${i % 2 === 0 ? "00" : "30"}`;
-  });
-  if (current && !options.includes(current)) options.push(current);
-  return options.sort();
+function timeOptions(current: string): ReadonlyArray<{ value: string; label: string }> {
+  if (!current || BASE_TIME_OPTIONS.some((o) => o.value === current)) {
+    return BASE_TIME_OPTIONS;
+  }
+  return [...BASE_TIME_OPTIONS, { value: current, label: clockLabel(current) }].sort(
+    (a, b) => (a.value < b.value ? -1 : a.value > b.value ? 1 : 0),
+  );
 }
 
 // "08:00" reads "8:00 am", as times do everywhere else in the room.

@@ -1,15 +1,93 @@
 import Combine
+import Observation
 import SwiftUI
 
-@MainActor
-private final class ShelfModel: ObservableObject {
-    @Published private(set) var collection: ConvexService.Collection?
+private struct ShelfRowItem: Identifiable, Equatable {
+    let thought: ConvexService.CollectionThought
+    let age: String
 
-    private var subscription: AnyCancellable?
-    private var subscriptionKey: String?
-    private var displayKey: String?
-    private var liveKey: String?
-    private var cacheTask: Task<Void, Never>?
+    var id: String { thought.id }
+}
+
+private struct ShelfSection: Identifiable, Equatable {
+    let group: ShelfGroup
+    let items: [ShelfRowItem]
+
+    var id: String { group.label }
+}
+
+@MainActor
+private struct ShelfLayout: Equatable {
+    let returnedThought: ConvexService.CollectionThought?
+    let sections: [ShelfSection]
+
+    init(collection: ConvexService.Collection?, context: ShelfFormatting.DayContext) {
+        guard let collection else {
+            returnedThought = nil
+            sections = []
+            return
+        }
+
+        var returned: ConvexService.CollectionThought?
+        var todayItems: [ShelfRowItem] = []
+        var weekItems: [ShelfRowItem] = []
+        var earlierItems: [ShelfRowItem] = []
+
+        for thought in collection.thoughts {
+            if thought.id == collection.resurfacedId {
+                returned = thought
+                continue
+            }
+            let group = ShelfFormatting.group(for: thought.createdAt, context: context)
+            let age = ShelfFormatting.ageLabel(for: thought.createdAt, group: group, context: context)
+            let item = ShelfRowItem(thought: thought, age: age)
+            switch group {
+            case .today: todayItems.append(item)
+            case .thisWeek: weekItems.append(item)
+            case .earlier: earlierItems.append(item)
+            }
+        }
+
+        returnedThought = returned
+        var built: [ShelfSection] = []
+        built.reserveCapacity(3)
+        if !todayItems.isEmpty { built.append(ShelfSection(group: .today, items: todayItems)) }
+        if !weekItems.isEmpty { built.append(ShelfSection(group: .thisWeek, items: weekItems)) }
+        if !earlierItems.isEmpty { built.append(ShelfSection(group: .earlier, items: earlierItems)) }
+        sections = built
+    }
+}
+
+@MainActor
+@Observable
+private final class ShelfModel {
+    private(set) var collection: ConvexService.Collection?
+    private(set) var layout: ShelfLayout
+
+    @ObservationIgnored private var dayContext: ShelfFormatting.DayContext
+    @ObservationIgnored private var subscription: AnyCancellable?
+    @ObservationIgnored private var subscriptionKey: String?
+    @ObservationIgnored private var displayKey: String?
+    @ObservationIgnored private var liveKey: String?
+    @ObservationIgnored private var cacheTask: Task<Void, Never>?
+
+    init() {
+        let initial = ShelfFormatting.dayContext()
+        dayContext = initial
+        layout = ShelfLayout(collection: nil, context: initial)
+    }
+
+    func updateDayContext(_ nextContext: ShelfFormatting.DayContext) {
+        guard nextContext != dayContext else { return }
+        dayContext = nextContext
+        layout = ShelfLayout(collection: collection, context: nextContext)
+    }
+
+    private func applyCollection(_ nextCollection: ConvexService.Collection?) {
+        guard nextCollection != collection else { return }
+        collection = nextCollection
+        layout = ShelfLayout(collection: nextCollection, context: dayContext)
+    }
 
     func activate(
         date: String,
@@ -20,7 +98,7 @@ private final class ShelfModel: ObservableObject {
         guard let displayUserID else {
             displayKey = nil
             liveKey = nil
-            collection = nil
+            applyCollection(nil)
             cacheTask?.cancel()
             subscription?.cancel()
             subscription = nil
@@ -32,7 +110,7 @@ private final class ShelfModel: ObservableObject {
         if key != displayKey {
             displayKey = key
             liveKey = nil
-            collection = nil
+            applyCollection(nil)
             cacheTask?.cancel()
             cacheTask = Task { @MainActor [weak self] in
                 let cached = await convexService.cachedCollection(
@@ -43,7 +121,7 @@ private final class ShelfModel: ObservableObject {
                     self?.displayKey == key,
                     self?.liveKey != key
                 else { return }
-                self?.collection = cached
+                self?.applyCollection(cached)
             }
         }
 
@@ -64,9 +142,12 @@ private final class ShelfModel: ObservableObject {
                 receiveCompletion: { _ in },
                 receiveValue: { [weak self, weak convexService] collection in
                     guard let self, self.displayKey == key else { return }
+                    let changed = collection != self.collection
                     liveKey = key
-                    self.collection = collection
-                    guard let convexService else { return }
+                    if changed {
+                        applyCollection(collection)
+                    }
+                    guard changed, let convexService else { return }
                     Task {
                         await convexService.cacheCollection(
                             collection,
@@ -79,48 +160,15 @@ private final class ShelfModel: ObservableObject {
     }
 }
 
-private struct ShelfSection: Identifiable {
-    let group: ShelfGroup
-    let thoughts: [ConvexService.CollectionThought]
-
-    var id: String { group.label }
-}
-
-@MainActor
-private struct ShelfLayout {
-    let returnedThought: ConvexService.CollectionThought?
-    let sections: [ShelfSection]
-
-    init(collection: ConvexService.Collection?, now: Date) {
-        guard let collection else {
-            returnedThought = nil
-            sections = []
-            return
-        }
-
-        returnedThought = collection.thoughts.first {
-            $0.id == collection.resurfacedId
-        }
-
-        var grouped: [ShelfGroup: [ConvexService.CollectionThought]] = [:]
-        for thought in collection.thoughts where thought.id != collection.resurfacedId {
-            grouped[ShelfFormatting.group(for: thought.createdAt, now: now), default: []]
-                .append(thought)
-        }
-        sections = ShelfGroup.allCases.compactMap { group in
-            guard let thoughts = grouped[group], !thoughts.isEmpty else { return nil }
-            return ShelfSection(group: group, thoughts: thoughts)
-        }
-    }
-}
-
 struct ShelfView: View {
     @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject private var authService: AuthService
-    @ObservedObject private var convexService: ConvexService
-    @StateObject private var model = ShelfModel()
-    @State private var date = ShelfFormatting.localDate(for: .now)
-    @State private var now = Date.now
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private let authService: AuthService
+    private let convexService: ConvexService
+    @State private var model = ShelfModel()
+    @State private var dayContext = ShelfFormatting.dayContext()
+    @State private var hasBeenVisible = false
+    @State private var scrollWidth: CGFloat = 0
     @State private var settingsArePresented = false
     @State private var selectedThoughtID: String?
 
@@ -139,12 +187,24 @@ struct ShelfView: View {
         self.onCatchThought = onCatchThought
     }
 
+    private var rowTextWidth: CGFloat? {
+        guard !dynamicTypeSize.isAccessibilitySize, scrollWidth > 0 else { return nil }
+        return max(0, scrollWidth - 16 - 32 - 20 - 72)
+    }
+
+    private var backTodayTextWidth: CGFloat? {
+        guard !dynamicTypeSize.isAccessibilitySize, scrollWidth > 0 else { return nil }
+        return max(0, scrollWidth - 16 - 32 - 32 - 12 - 13)
+    }
+
     var body: some View {
         ZStack {
             Stillness.page.ignoresSafeArea()
 
-            if isVisible {
-                let layout = ShelfLayout(collection: model.collection, now: now)
+            // Mount once on first reveal and keep warm across pulls so the
+            // ScrollView + LazyVStack never tear down and rebuild on drag.
+            if hasBeenVisible || isVisible {
+                let layout = model.layout
 
                 VStack(spacing: 0) {
                     HomeHeader {
@@ -162,12 +222,12 @@ struct ShelfView: View {
 
                             ForEach(layout.sections) { section in
                                 sectionHeader(section)
-                                ForEach(Array(section.thoughts.enumerated()), id: \.element.id) { index, thought in
+                                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, item in
                                     if index > 0 {
                                         Hairline(thickness: Hairline.separatorThickness)
                                             .padding(.horizontal, 16)
                                     }
-                                    thoughtRow(thought)
+                                    thoughtRow(item)
                                 }
                             }
                         }
@@ -178,6 +238,11 @@ struct ShelfView: View {
                         .padding(.bottom, Self.bandFade + 4)
                     }
                     .scrollIndicators(.hidden)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.width) { width in
+                        if width > 0, abs(width - scrollWidth) > 0.5 {
+                            scrollWidth = width
+                        }
+                    }
                     // A bounded band at the bottom, inset into the scroll
                     // view itself: the list scrolls to end above it, so no
                     // row ever sits under the button.
@@ -185,6 +250,9 @@ struct ShelfView: View {
                         catchThoughtAffordance
                     }
                 }
+                .opacity(isVisible ? 1 : 0)
+                .allowsHitTesting(isVisible)
+                .accessibilityHidden(!isVisible)
             }
 
             if let selectedThoughtID {
@@ -199,7 +267,7 @@ struct ShelfView: View {
         }
         .task(id: subscriptionTaskID) {
             model.activate(
-                date: date,
+                date: dayContext.dateString,
                 displayUserID: displayUserID,
                 authenticatedUserID: convexService.authenticatedUserID,
                 convexService: convexService
@@ -215,27 +283,27 @@ struct ShelfView: View {
                     return
                 }
                 guard scenePhase == .active else { continue }
-                now = .now
-                date = ShelfFormatting.localDate(for: now)
+                refreshDayContext()
             }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             guard phase == .active else { return }
-            now = .now
-            date = ShelfFormatting.localDate(for: now)
+            refreshDayContext()
         }
         .onReceive(
             NotificationCenter.default.publisher(
                 for: NSNotification.Name.NSSystemTimeZoneDidChange
             )
         ) { _ in
-            now = .now
-            date = ShelfFormatting.localDate(for: now)
+            ShelfFormatting.invalidateEnvironmentCache()
+            refreshDayContext()
         }
-        .onChange(of: isVisible) { _, isVisible in
+        .onChange(of: isVisible, initial: true) { _, isVisible in
             guard isVisible else { return }
-            now = .now
-            date = ShelfFormatting.localDate(for: now)
+            if !hasBeenVisible {
+                hasBeenVisible = true
+            }
+            refreshDayContext()
         }
         .sheet(isPresented: $settingsArePresented) {
             SettingsView(
@@ -245,6 +313,14 @@ struct ShelfView: View {
             .presentationBackground(Stillness.page)
             .presentationDragIndicator(.visible)
         }
+    }
+
+    private func refreshDayContext() {
+        let updated = ShelfFormatting.dayContext()
+        if updated != dayContext {
+            dayContext = updated
+        }
+        model.updateDayContext(updated)
     }
 
     /// The fade's height above the New thought band: short, so no whole
@@ -266,10 +342,11 @@ struct ShelfView: View {
             kind: .neutral,
             height: 44,
             horizontalPadding: 20,
-            edge: Stillness.floatEdge
+            edge: Stillness.floatEdge,
+            shadowColor: Stillness.floatLift,
+            shadowRadius: 6,
+            shadowY: 2
         ))
-        // Lifted off the page so it holds its shape over rows in either theme.
-        .shadow(color: Stillness.floatLift, radius: 6, y: 2)
         .padding(.bottom, 12)
         .padding(.trailing, StillnessSpacing.gutter)
         // On the thumb side, so it sits beside the list rather than on it.
@@ -329,7 +406,8 @@ struct ShelfView: View {
                     WordTruncatedText(
                         text: thought.preview,
                         face: StillnessType.bodyFace,
-                        lineSpacing: StillnessType.bodyLineSpacing
+                        lineSpacing: StillnessType.bodyLineSpacing,
+                        measuredWidth: backTodayTextWidth
                     )
                     .foregroundStyle(Stillness.ink)
                     .multilineTextAlignment(.leading)
@@ -348,18 +426,20 @@ struct ShelfView: View {
         .accessibilityLabel("Returned today: \(thought.preview)")
     }
 
-    private func thoughtRow(_ thought: ConvexService.CollectionThought) -> some View {
-        let age = ShelfFormatting.ageLabel(for: thought.createdAt, now: now)
-
-        return Button {
-            open(thought)
+    private func thoughtRow(_ item: ShelfRowItem) -> some View {
+        Button {
+            open(item.thought)
         } label: {
-            ShelfRowLabel(thought: thought, age: age)
+            ShelfRowLabel(
+                thought: item.thought,
+                age: item.age,
+                measuredWidth: rowTextWidth
+            )
         }
         .buttonStyle(RowButtonStyle {
-            convexService.prewarmThought(id: thought.id)
+            convexService.prewarmThought(id: item.thought.id)
         })
-        .accessibilityLabel("\(thought.preview), \(age)")
+        .accessibilityLabel("\(item.thought.preview), \(item.age)")
     }
 
     private func open(_ thought: ConvexService.CollectionThought) {
@@ -379,7 +459,7 @@ struct ShelfView: View {
         [
             displayUserID ?? "",
             convexService.authenticatedUserID ?? "",
-            date,
+            dayContext.dateString,
         ].joined(separator: "|")
     }
 
@@ -395,10 +475,25 @@ private struct ShelfRowLabel: View {
     /// How far Geist's descenders reach below the baseline (0.15em of the
     /// 16pt row font), scaled with it.
     @ScaledMetric(relativeTo: .body) private var descenderDepth: CGFloat = 2.4
-    @State private var lastLineDescends = true
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var observedLastLineDescends = true
 
     let thought: ConvexService.CollectionThought
     let age: String
+    let measuredWidth: CGFloat?
+
+    private var lastLineDescends: Bool {
+        if let measuredWidth, measuredWidth > 0 {
+            return WordFit.measureResult(
+                for: thought.preview,
+                width: measuredWidth,
+                font: StillnessType.rowFace.uiFont(at: dynamicTypeSize),
+                lineSpacing: 3,
+                lineLimit: 2
+            ).lastLineDescends
+        }
+        return observedLastLineDescends
+    }
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 20) {
@@ -406,7 +501,10 @@ private struct ShelfRowLabel: View {
                 text: thought.preview,
                 face: StillnessType.rowFace,
                 lineSpacing: 3,
-                onLastLineDescends: { lastLineDescends = $0 }
+                measuredWidth: measuredWidth,
+                onLastLineDescends: measuredWidth == nil
+                    ? { observedLastLineDescends = $0 }
+                    : nil
             )
             .foregroundStyle(Stillness.ink)
 

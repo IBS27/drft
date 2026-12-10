@@ -19,45 +19,81 @@ export function planGroups(
   thoughts: GraphThought[],
   returnedId: string | null,
 ): GroupPlan {
-  const allIds = new Set(thoughts.map((thought) => thought._id));
+  const allIds = new Set<string>();
+  for (let i = 0; i < thoughts.length; i += 1) allIds.add(thoughts[i]._id);
   const degree = new Map<string, number>();
   const links: LayoutLink[] = [];
   const seen = new Set<string>();
   const root = new Map<string, string>();
   const find = (id: string): string => {
-    const parent = root.get(id) ?? id;
-    if (parent === id) return id;
-    const top = find(parent);
-    root.set(id, top);
-    return top;
+    let cur = id;
+    let parent = root.get(cur) ?? cur;
+    while (parent !== cur) {
+      cur = parent;
+      parent = root.get(cur) ?? cur;
+    }
+    let walk = id;
+    while (walk !== cur) {
+      const next = root.get(walk) ?? cur;
+      root.set(walk, cur);
+      walk = next;
+    }
+    return cur;
   };
-  for (const thought of thoughts)
-    for (const connection of thought.connections) {
-      const key = [thought._id, connection.toId].sort().join(":");
-      if (!allIds.has(connection.toId) || connection.toId === thought._id || seen.has(key)) continue;
+  for (let i = 0; i < thoughts.length; i += 1) {
+    const thought = thoughts[i];
+    const fromId = thought._id;
+    const conns = thought.connections;
+    for (let j = 0; j < conns.length; j += 1) {
+      const connection = conns[j];
+      const toId = connection.toId;
+      if (toId === fromId || !allIds.has(toId)) continue;
+      const key = fromId < toId ? `${fromId}:${toId}` : `${toId}:${fromId}`;
+      if (seen.has(key)) continue;
       seen.add(key);
       links.push({
         id: connection._id,
-        source: thought._id,
-        target: connection.toId,
-        sourceId: thought._id,
-        targetId: connection.toId,
+        source: fromId,
+        target: toId,
+        sourceId: fromId,
+        targetId: toId,
       });
-      degree.set(thought._id, (degree.get(thought._id) ?? 0) + 1);
-      degree.set(connection.toId, (degree.get(connection.toId) ?? 0) + 1);
-      root.set(find(thought._id), find(connection.toId));
+      degree.set(fromId, (degree.get(fromId) ?? 0) + 1);
+      degree.set(toId, (degree.get(toId) ?? 0) + 1);
+      root.set(find(fromId), find(toId));
     }
+  }
   const members = new Map<string, GraphThought[]>();
-  for (const thought of thoughts) {
+  for (let i = 0; i < thoughts.length; i += 1) {
+    const thought = thoughts[i];
     if (!degree.has(thought._id)) continue;
     const top = find(thought._id);
-    members.set(top, [...(members.get(top) ?? []), thought]);
+    let bucket = members.get(top);
+    if (!bucket) {
+      bucket = [];
+      members.set(top, bucket);
+    }
+    bucket.push(thought);
   }
-  const jobs = [...members.values()].map((group) => {
-    const ids = new Set<string>(group.map((thought) => thought._id));
-    const own = links.filter((link) => ids.has(link.sourceId));
-    const today = returnedId !== null && ids.has(returnedId) ? returnedId : null;
-    const shapes = group.map((thought) => shape(thought.text, degree.get(thought._id) ?? 0, thought._id === today));
+  // Bucket links by component root in O(E) instead of O(G * E).
+  const linksByRoot = new Map<string, LayoutLink[]>();
+  for (let i = 0; i < links.length; i += 1) {
+    const link = links[i];
+    const top = find(link.sourceId);
+    let bucket = linksByRoot.get(top);
+    if (!bucket) {
+      bucket = [];
+      linksByRoot.set(top, bucket);
+    }
+    bucket.push(link);
+  }
+  const jobs: GroupJob[] = [];
+  for (const [top, group] of members) {
+    const own = linksByRoot.get(top) ?? [];
+    const today = returnedId !== null && group.some((t) => t._id === returnedId) ? returnedId : null;
+    const shapes = group.map((thought) =>
+      shape(thought.text, degree.get(thought._id) ?? 0, thought._id === today),
+    );
     // What the group holds, and how wide its names measured: a layout kept
     // under this is never shown for names that have since come out another
     // size (a font that failed to load, or a new cut of it).
@@ -67,7 +103,7 @@ export function planGroups(
       today,
       shapes.map((s) => s.w),
     ]);
-    return { key, ids: group.map((thought) => thought._id), links: own, shapes };
-  });
+    jobs.push({ key, ids: group.map((thought) => thought._id), links: own, shapes });
+  }
   return { jobs, links };
 }

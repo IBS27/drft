@@ -1,4 +1,3 @@
-import { ArrowBendUpLeft, BookmarkSimple, CaretRight, Moon, Sun, X } from "@phosphor-icons/react";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useConvexAuth, useMutation, useQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
@@ -8,7 +7,9 @@ import { ageLabel, dateLine, heldAge, returnedLabel } from "../features/thoughts
 import { NotesField } from "../features/thoughts/NotesField";
 import { useWithoutRail } from "../features/thoughts/railPresence";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
+import { useToday } from "../features/thoughts/useToday";
 import { BackLink } from "../features/ui/BackLink";
+import { ArrowBendUpLeft, BookmarkSimple, CaretRight, Moon, Sun, X } from "../features/ui/Icons";
 import { Skeleton } from "../features/ui/Skeleton";
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
@@ -72,16 +73,13 @@ function ThoughtView() {
   // The route can render before Convex has the user's token; asking then
   // would only be answered "not signed in", and the answer would stick.
   const { isAuthenticated } = useConvexAuth();
+  const viewArgs = { thoughtId: id, includeNotes: false };
   const view = useQuery(
     api.thoughts.view,
-    isAuthenticated ? { thoughtId: id } : "skip",
+    isAuthenticated ? viewArgs : "skip",
   );
   const prewarm = useThoughtPrewarm();
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const { dayStart: now } = useToday();
 
   // A dismissed link lingers for a moment as an undo — the one-click
   // path back, same as everything else here. The click takes it off the
@@ -97,11 +95,11 @@ function ThoughtView() {
   const dismissConn = useMutation(
     api.thoughts.dismissConnection,
   ).withOptimisticUpdate((localStore, { connectionId }) => {
-    const current = localStore.getQuery(api.thoughts.view, { thoughtId: id });
+    const current = localStore.getQuery(api.thoughts.view, { thoughtId: id, includeNotes: false });
     if (!current) return;
     localStore.setQuery(
       api.thoughts.view,
-      { thoughtId: id },
+      { thoughtId: id, includeNotes: false },
       {
         ...current,
         connections: current.connections.filter((c) => c._id !== connectionId),
@@ -111,7 +109,7 @@ function ThoughtView() {
   const undismissConn = useMutation(
     api.thoughts.undismissConnection,
   ).withOptimisticUpdate((localStore, { connectionId }) => {
-    const current = localStore.getQuery(api.thoughts.view, { thoughtId: id });
+    const current = localStore.getQuery(api.thoughts.view, { thoughtId: id, includeNotes: false });
     const row = setAsideRow.current;
     if (!current || !row || row.connection._id !== connectionId) return;
     if (current.connections.some((c) => c._id === connectionId)) return;
@@ -123,7 +121,7 @@ function ThoughtView() {
     );
     localStore.setQuery(
       api.thoughts.view,
-      { thoughtId: id },
+      { thoughtId: id, includeNotes: false },
       { ...current, connections },
     );
   });
@@ -149,6 +147,7 @@ function ThoughtView() {
     setAside(null);
     setAsideRow.current = null;
     window.clearTimeout(asideTimer.current);
+    return () => window.clearTimeout(asideTimer.current);
   }, [id]);
 
   return (
@@ -227,7 +226,7 @@ function ThoughtView() {
 
               {/* Your own writing, nearest the thought; the machine's
                   connections one step further out. */}
-              <NotesField thoughtId={view._id} notes={view.notes} />
+              <NotesField thoughtId={view._id} />
 
               {/* Related thoughts are destinations, not tags: their words
                   keep their natural case and wrap for as long as they need.
@@ -375,11 +374,12 @@ function StatusFooter({
     (localStore, args) => {
       const current = localStore.getQuery(api.thoughts.view, {
         thoughtId: args.thoughtId,
+        includeNotes: false,
       });
       if (!current) return;
       localStore.setQuery(
         api.thoughts.view,
-        { thoughtId: args.thoughtId },
+        { thoughtId: args.thoughtId, includeNotes: false },
         {
           ...current,
           status: "resting",
@@ -402,11 +402,12 @@ function StatusFooter({
     (localStore, args) => {
       const current = localStore.getQuery(api.thoughts.view, {
         thoughtId: args.thoughtId,
+        includeNotes: false,
       });
       if (!current) return;
       localStore.setQuery(
         api.thoughts.view,
-        { thoughtId: args.thoughtId },
+        { thoughtId: args.thoughtId, includeNotes: false },
         {
           ...current,
           status: "open",

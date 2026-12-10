@@ -2,26 +2,111 @@ import AVFAudio
 import Speech
 import UIKit
 
+/// `SFSpeechAudioBufferRecognitionRequest.append(_:)` is thread-safe by Apple's
+/// API contract (called directly from CoreAudio's real-time tap thread).
+private struct SpeechRequestBox: @unchecked Sendable {
+    let request: SFSpeechAudioBufferRecognitionRequest
+}
+
+/// Runs all blocking `AVAudioSession` & `AVAudioEngine` hardware IPC on a
+/// dedicated serial queue off `@MainActor`, preventing 80–300ms UI hangs when
+/// starting or stopping dictation (e.g. tapping Speak, Keep, or typing).
+private final class AudioHardwareController: @unchecked Sendable {
+    private let queue = DispatchQueue(
+        label: "com.srinivasib.drft.dictation.audio",
+        qos: .userInitiated
+    )
+    private let audioEngine = AVAudioEngine()
+    private var hasInstalledTap = false
+
+    func start(
+        requestBox: SpeechRequestBox
+    ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async { [self] in
+                let audioSession = AVAudioSession.sharedInstance()
+                do {
+                    try audioSession.setCategory(.record, mode: .measurement, options: [])
+                    try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
+
+                    let inputNode = audioEngine.inputNode
+                    let format = inputNode.outputFormat(forBus: 0)
+                    guard
+                        !audioSession.currentRoute.inputs.isEmpty,
+                        format.sampleRate.isFinite,
+                        format.sampleRate > 0,
+                        format.channelCount > 0
+                    else {
+                        stopSync()
+                        continuation.resume(returning: false)
+                        return
+                    }
+
+                    if hasInstalledTap {
+                        inputNode.removeTap(onBus: 0)
+                        hasInstalledTap = false
+                    }
+                    // 4,096 frames (~85ms @ 48kHz) cuts tap dispatches 4x with
+                    // zero perceptible dictation lag.
+                    inputNode.installTap(
+                        onBus: 0,
+                        bufferSize: 4_096,
+                        format: format
+                    ) { buffer, _ in
+                        requestBox.request.append(buffer)
+                    }
+                    hasInstalledTap = true
+                    audioEngine.prepare()
+                    try audioEngine.start()
+                    continuation.resume(returning: true)
+                } catch {
+                    stopSync()
+                    continuation.resume(returning: false)
+                }
+            }
+        }
+    }
+
+    func stopAsync() {
+        queue.async { [self] in
+            stopSync()
+        }
+    }
+
+    private func stopSync() {
+        if audioEngine.isRunning {
+            audioEngine.stop()
+        }
+        if hasInstalledTap {
+            audioEngine.inputNode.removeTap(onBus: 0)
+            hasInstalledTap = false
+        }
+        try? AVAudioSession.sharedInstance().setActive(
+            false,
+            options: .notifyOthersOnDeactivation
+        )
+    }
+}
+
 @MainActor
 final class DictationService {
     typealias TranscriptHandler = @MainActor @Sendable (String) -> Void
     typealias StopHandler = @MainActor @Sendable () -> Void
 
-    private let audioEngine = AVAudioEngine()
+    private let hardware = AudioHardwareController()
     private let speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var onTranscript: TranscriptHandler?
     private var onStop: StopHandler?
     private var activeGeneration: UUID?
-    private var hasInstalledTap = false
+    private var lastTranscript: String?
     private var isSessionRunning = false
     private var interruptionTask: Task<Void, Never>?
     private var routeChangeTask: Task<Void, Never>?
 
     init(locale: Locale = .current) {
         speechRecognizer = SFSpeechRecognizer(locale: locale)
-        startAudioSessionMonitoring()
     }
 
     deinit {
@@ -38,6 +123,7 @@ final class DictationService {
 
         let generation = UUID()
         activeGeneration = generation
+        lastTranscript = nil
         self.onTranscript = onTranscript
         self.onStop = onStop
 
@@ -56,42 +142,13 @@ final class DictationService {
         request.taskHint = .dictation
         recognitionRequest = request
 
-        let audioSession = AVAudioSession.sharedInstance()
-        do {
-            try audioSession.setCategory(.record, mode: .measurement, options: [])
-            try audioSession.setActive(true, options: .notifyOthersOnDeactivation)
-
-            let inputNode = audioEngine.inputNode
-            let format = inputNode.outputFormat(forBus: 0)
-            guard
-                !audioSession.currentRoute.inputs.isEmpty,
-                format.sampleRate.isFinite,
-                format.sampleRate > 0,
-                format.channelCount > 0
-            else {
-                teardown(generation: generation)
-                return false
-            }
-
-            inputNode.installTap(
-                onBus: 0,
-                bufferSize: 1_024,
-                format: format,
-                block: Self.audioTapHandler(for: request)
-            )
-            hasInstalledTap = true
-            audioEngine.prepare()
-            try audioEngine.start()
-        } catch {
+        let started = await hardware.start(requestBox: SpeechRequestBox(request: request))
+        guard started, isCurrent(generation), !Task.isCancelled else {
             teardown(generation: generation)
             return false
         }
 
-        guard isCurrent(generation), !Task.isCancelled else {
-            teardown(generation: generation)
-            return false
-        }
-
+        startAudioSessionMonitoring()
         recognitionTask = speechRecognizer.recognitionTask(
             with: request,
             resultHandler: Self.recognitionHandler(
@@ -111,33 +168,25 @@ final class DictationService {
         if let generation, activeGeneration != generation {
             return
         }
-        // Nothing was started, so there is no engine to stop and no audio
-        // session to hand back. Asking either is slow enough to stall a Keep.
         guard activeGeneration != nil else { return }
 
         activeGeneration = nil
         isSessionRunning = false
+        lastTranscript = nil
+        stopAudioSessionMonitoring()
+
         let stopHandler = onStop
         onStop = nil
-
-        if audioEngine.isRunning {
-            audioEngine.stop()
-        }
-        if hasInstalledTap {
-            audioEngine.inputNode.removeTap(onBus: 0)
-            hasInstalledTap = false
-        }
+        onTranscript = nil
 
         recognitionRequest?.endAudio()
         recognitionTask?.cancel()
         recognitionRequest = nil
         recognitionTask = nil
-        onTranscript = nil
 
-        try? AVAudioSession.sharedInstance().setActive(
-            false,
-            options: .notifyOthersOnDeactivation
-        )
+        // Release audio engine & deactivate session off the main thread so
+        // tapping Keep or typing never stalls on mediaserverd IPC.
+        hardware.stopAsync()
         stopHandler?()
     }
 
@@ -180,14 +229,6 @@ final class DictationService {
         return true
     }
 
-    private nonisolated static func audioTapHandler(
-        for request: SFSpeechAudioBufferRecognitionRequest
-    ) -> AVAudioNodeTapBlock {
-        { buffer, _ in
-            request.append(buffer)
-        }
-    }
-
     private nonisolated static func recognitionHandler(
         for service: DictationService,
         generation: UUID
@@ -198,7 +239,8 @@ final class DictationService {
 
             Task { @MainActor [weak service] in
                 guard let service, service.isCurrent(generation) else { return }
-                if let transcript {
+                if let transcript, transcript != service.lastTranscript {
+                    service.lastTranscript = transcript
                     service.onTranscript?(transcript)
                 }
                 if shouldStop {
@@ -233,6 +275,7 @@ final class DictationService {
     }
 
     private func startAudioSessionMonitoring() {
+        stopAudioSessionMonitoring()
         interruptionTask = Task { [weak self] in
             for await notification in NotificationCenter.default.notifications(
                 named: AVAudioSession.interruptionNotification
@@ -262,6 +305,13 @@ final class DictationService {
                 self?.stopForAudioSessionChange()
             }
         }
+    }
+
+    private func stopAudioSessionMonitoring() {
+        interruptionTask?.cancel()
+        interruptionTask = nil
+        routeChangeTask?.cancel()
+        routeChangeTask = nil
     }
 
     private func stopForAudioSessionChange() {

@@ -1,6 +1,6 @@
-import { CloudArrowUp, CloudSlash } from "@phosphor-icons/react";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { useSession } from "../auth/useSession";
+import { CloudArrowUp, CloudSlash } from "./Icons";
 
 function subscribe(onChange: () => void) {
   window.addEventListener("online", onChange);

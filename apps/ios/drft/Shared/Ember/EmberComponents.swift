@@ -35,9 +35,10 @@ struct EmberIcon: View {
     }
 
     // Icons grow with text, but stop short of spilling out of the fixed
-    // header and button frames at accessibility sizes.
+    // header and button frames at accessibility sizes. Rounded to 0.5pt so
+    // vector icons snap cleanly to display pixels.
     private var size: CGFloat {
-        min(scaledSize, baseSize * 1.5)
+        (min(scaledSize, baseSize * 1.5) * 2).rounded() / 2
     }
 
     var body: some View {
@@ -60,9 +61,10 @@ struct CaptionLineIcon: View {
     var size: CGFloat = 12
 
     var body: some View {
+        let offset = halfCapHeight
         EmberIcon(icon, size: size)
-            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + halfCapHeight }
-            .alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + halfCapHeight }
+            .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + offset }
+            .alignmentGuide(.lastTextBaseline) { $0[VerticalAlignment.center] + offset }
     }
 }
 
@@ -138,9 +140,18 @@ struct PillButtonStyle: ButtonStyle {
     var horizontalPadding: CGFloat = 18
     /// The resting outline of neutral pills and a waiting primary.
     var edge: Color = Stillness.hairline
+    /// Optional explicit shadow painted on the concrete Capsule fill so
+    /// CoreAnimation uses an analytical shadow path with zero offscreen pass.
+    var shadowColor: Color? = nil
+    var shadowRadius: CGFloat = 5
+    var shadowY: CGFloat = 3
 
     func makeBody(configuration: Configuration) -> some View {
         let isPressed = configuration.isPressed
+        let resolvedShadowColor: Color = {
+            if let shadowColor { return shadowColor }
+            return (kind == .primary || kind == .ink) && isEnabled ? Stillness.shadow : .clear
+        }()
 
         // Sized by its solid label, so a resting primary in the lighter
         // weight keeps its width when it lights up.
@@ -154,7 +165,11 @@ struct PillButtonStyle: ButtonStyle {
             .foregroundStyle(foreground)
             .padding(.horizontal, horizontalPadding)
             .frame(minHeight: height)
-            .background(fill(isPressed: isPressed), in: Capsule())
+            .background {
+                Capsule()
+                    .fill(fill(isPressed: isPressed))
+                    .shadow(color: resolvedShadowColor, radius: shadowRadius, y: shadowY)
+            }
             .overlay {
                 switch kind {
                 case .outline:
@@ -173,11 +188,6 @@ struct PillButtonStyle: ButtonStyle {
                     EmptyView()
                 }
             }
-            .shadow(
-                color: (kind == .primary || kind == .ink) && isEnabled ? Stillness.shadow : .clear,
-                radius: 5,
-                y: 3
-            )
             .contentShape(Capsule())
             .scaleEffect(isPressed ? 0.98 : 1)
             // A primary action waiting for words reads as quiet, not broken.

@@ -93,9 +93,12 @@ export const catchUp = internalMutation({
       .query("thoughts")
       .withIndex("by_user", (q) => q.eq("userId", userId))
       .paginate({ cursor, numItems: CATCH_UP_PAGE_SIZE });
+    const embedded = await Promise.all(
+      result.page.map((thought) => hasEmbedding(ctx, thought)),
+    );
     const thoughtIds = [];
-    for (const thought of result.page) {
-      if (!(await hasEmbedding(ctx, thought))) thoughtIds.push(thought._id);
+    for (let i = 0; i < result.page.length; i++) {
+      if (!embedded[i]) thoughtIds.push(result.page[i]._id);
     }
     if (thoughtIds.length > 0) {
       await ctx.scheduler.runAfter(0, internal.enrichment.enrichMany, {

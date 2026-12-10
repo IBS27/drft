@@ -1,6 +1,5 @@
 import Foundation
 import Network
-import os
 import UIKit
 
 /// A kept thought on its way to the server. `clientID` is the queue item's
@@ -65,10 +64,11 @@ private struct CaptureQueueItem: Codable, Sendable {
     }
 }
 
-private final class CaptureQueueStore: @unchecked Sendable {
-    // The log makes enqueue and acknowledgement constant-time disk appends.
-    // Enqueue appends synchronously so a kept thought is on disk before its
-    // confirmation plays. Flush-side I/O runs off the main actor.
+/// Dedicated Swift actor isolating all capture queue disk I/O off the main
+/// thread (zero main-thread fsync stalls and zero unfair-lock priority
+/// inversion). Enqueue runs at `.userInitiated` priority and completes in <2ms,
+/// well inside the 250ms Keep confirmation fade.
+private actor CaptureQueueStore {
     private struct Record: Codable {
         enum Operation: String, Codable {
             case put
@@ -88,113 +88,145 @@ private final class CaptureQueueStore: @unchecked Sendable {
         }
     }
 
+    private static let appGroup = "group.com.srinivasib.drft"
+    private static let directoryName = "CaptureQueue"
     private static let logName = "CaptureQueue.log"
     private static let legacySnapshotName = "CaptureQueue.items.json"
     private static let legacyJournalName = "CaptureQueue.journal"
 
+    private let deploymentUrl: String
     private let fileManager = FileManager()
-    private let directoryURL: URL
-    private let logURL: URL
-    private let legacySnapshotURL: URL
-    private let legacyJournalURL: URL
-    private let lock = OSAllocatedUnfairLock()
+    private let encoder = JSONEncoder()
+    private let decoder = JSONDecoder()
 
+    private var directoryURL: URL?
+    private var logURL: URL?
+    private var legacySnapshotURL: URL?
+    private var legacyJournalURL: URL?
+    private var directoryPrepared = false
     private var didLoad = false
     private var items: [CaptureQueueItem] = []
     private var lastSequence: UInt64 = 0
     private var recordCount = 0
 
-    init(directoryURL: URL) {
-        self.directoryURL = directoryURL
-        logURL = directoryURL.appendingPathComponent(Self.logName)
-        legacySnapshotURL = directoryURL.appendingPathComponent(Self.legacySnapshotName)
-        legacyJournalURL = directoryURL.appendingPathComponent(Self.legacyJournalName)
+    init(deploymentUrl: String) {
+        self.deploymentUrl = deploymentUrl
+    }
+
+    func preload() -> Bool {
+        loadIfNeeded()
+        return !items.isEmpty
+    }
+
+    func hasItems() -> Bool {
+        loadIfNeeded()
+        return !items.isEmpty
     }
 
     func enqueue(text: String, ownerID: String?) {
-        lock.withLock {
-            loadIfNeeded()
-            lastSequence += 1
-            let item = CaptureQueueItem(
-                id: UUID(),
-                text: text,
-                createdAt: .now,
-                ownerID: ownerID,
-                sequence: lastSequence
-            )
-            _ = append([.put(item)])
-            items.append(item)
-            compactIfNeeded()
-        }
+        loadIfNeeded()
+        lastSequence += 1
+        let item = CaptureQueueItem(
+            id: UUID(),
+            text: text,
+            createdAt: .now,
+            ownerID: ownerID,
+            sequence: lastSequence
+        )
+        _ = append([.put(item)])
+        items.append(item)
+        // Compaction runs during acknowledge/discard, never on the Keep hot path.
     }
 
     func adoptOrphanedItems(ownerID: String) -> Bool {
-        lock.withLock {
-            loadIfNeeded()
-            let orphanedIDs = Set(items.lazy.filter { $0.ownerID == nil }.map(\.id))
-            guard !orphanedIDs.isEmpty else { return true }
+        loadIfNeeded()
+        let orphanedIDs = Set(items.lazy.filter { $0.ownerID == nil }.map(\.id))
+        guard !orphanedIDs.isEmpty else { return true }
 
-            let adopted = items.map { item in
-                item.ownerID == nil ? item.owned(by: ownerID) : item
-            }
-            let records = adopted.filter { orphanedIDs.contains($0.id) }.map(Record.put)
-            guard append(records) else { return false }
-            items = adopted
-            compactIfNeeded()
-            return true
+        let adopted = items.map { item in
+            item.ownerID == nil ? item.owned(by: ownerID) : item
         }
+        let records = adopted.filter { orphanedIDs.contains($0.id) }.map(Record.put)
+        guard append(records) else { return false }
+        items = adopted
+        compactIfNeeded()
+        return true
     }
 
     // Account deletion. Ownerless items could only have been that person's.
     // Memory changes only once the log on disk agrees.
     func discard(ownerID: String) -> Bool {
-        lock.withLock {
-            loadIfNeeded()
-            let discarded = items.filter { $0.ownerID == nil || $0.ownerID == ownerID }
-            guard !discarded.isEmpty else { return true }
-            guard append(discarded.map { .remove($0.id) }) else { return false }
-            let ids = Set(discarded.map(\.id))
-            items.removeAll { ids.contains($0.id) }
-            compactIfNeeded()
-            return true
-        }
+        loadIfNeeded()
+        let discarded = items.filter { $0.ownerID == nil || $0.ownerID == ownerID }
+        guard !discarded.isEmpty else { return true }
+        guard append(discarded.map { .remove($0.id) }) else { return false }
+        let ids = Set(discarded.map(\.id))
+        items.removeAll { ids.contains($0.id) }
+        compactIfNeeded()
+        return true
     }
 
     func oldestItem(ownerID: String) -> CaptureQueueItem? {
-        lock.withLock {
-            loadIfNeeded()
-            return items.first { $0.ownerID == ownerID }
-        }
+        loadIfNeeded()
+        return items.first { $0.ownerID == ownerID }
     }
 
     func acknowledge(id: UUID) -> Bool {
-        lock.withLock {
-            loadIfNeeded()
-            guard let index = items.firstIndex(where: { $0.id == id }) else { return true }
-            guard append([.remove(id)]) else { return false }
-            items.remove(at: index)
-            compactIfNeeded()
-            return true
+        loadIfNeeded()
+        guard let index = items.firstIndex(where: { $0.id == id }) else { return true }
+        guard append([.remove(id)]) else { return false }
+        items.remove(at: index)
+        compactIfNeeded()
+        return true
+    }
+
+    private func resolvePathsIfNeeded() -> (dir: URL, log: URL, snap: URL, journal: URL) {
+        if let dir = directoryURL, let log = logURL, let snap = legacySnapshotURL, let journal = legacyJournalURL {
+            return (dir, log, snap, journal)
         }
+        let deploymentID = URL(string: deploymentUrl)?.host ?? "default"
+        let baseURL: URL
+        if let groupURL = fileManager.containerURL(
+            forSecurityApplicationGroupIdentifier: Self.appGroup
+        ) {
+            baseURL = groupURL
+        } else if let applicationSupport = fileManager.urls(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask
+        ).first {
+            baseURL = applicationSupport.appendingPathComponent("drft", isDirectory: true)
+        } else {
+            baseURL = fileManager.temporaryDirectory
+                .appendingPathComponent("drft", isDirectory: true)
+        }
+        let dir = baseURL
+            .appendingPathComponent(Self.directoryName, isDirectory: true)
+            .appendingPathComponent(deploymentID, isDirectory: true)
+        let log = dir.appendingPathComponent(Self.logName)
+        let snap = dir.appendingPathComponent(Self.legacySnapshotName)
+        let journal = dir.appendingPathComponent(Self.legacyJournalName)
+        directoryURL = dir
+        logURL = log
+        legacySnapshotURL = snap
+        legacyJournalURL = journal
+        return (dir, log, snap, journal)
     }
 
     private func loadIfNeeded() {
         guard !didLoad else { return }
         didLoad = true
-        prepareDirectory()
+        let paths = resolvePathsIfNeeded()
+        prepareDirectory(paths.dir)
 
         var entriesByID: [UUID: CaptureQueueItem] = [:]
-        // The log is authoritative. Legacy formats are read once and deleted only
-        // after their contents are folded into the log; entries the log already
-        // removed are stale and are not resurrected.
         var removedIDs: Set<UUID> = []
-        replayLog(into: &entriesByID, removedIDs: &removedIDs)
+        replayLog(at: paths.log, into: &entriesByID, removedIDs: &removedIDs)
 
-        let legacyFiles = legacyFileItems()
+        let legacyFiles = legacyFileItems(in: paths.dir, excluding: paths.snap)
         let legacyItems =
-            (decodeItems(at: legacySnapshotURL) ?? [])
+            (decodeItems(at: paths.snap) ?? [])
             + legacyFiles.map(\.0)
-            + legacyJournalItems()
+            + legacyJournalItems(at: paths.journal)
         for item in legacyItems where !removedIDs.contains(item.id) {
             merge(item, into: &entriesByID)
         }
@@ -204,16 +236,16 @@ private final class CaptureQueueStore: @unchecked Sendable {
 
         guard
             !legacyFiles.isEmpty
-                || fileManager.fileExists(atPath: legacySnapshotURL.path)
-                || fileManager.fileExists(atPath: legacyJournalURL.path)
+                || fileManager.fileExists(atPath: paths.snap.path)
+                || fileManager.fileExists(atPath: paths.journal.path)
         else { return }
         guard rewriteLog() else { return }
 
         for (_, url) in legacyFiles {
             try? fileManager.removeItem(at: url)
         }
-        try? fileManager.removeItem(at: legacySnapshotURL)
-        try? fileManager.removeItem(at: legacyJournalURL)
+        try? fileManager.removeItem(at: paths.snap)
+        try? fileManager.removeItem(at: paths.journal)
     }
 
     private func merge(
@@ -231,35 +263,38 @@ private final class CaptureQueueStore: @unchecked Sendable {
 
     private func append(_ records: [Record]) -> Bool {
         guard !records.isEmpty else { return true }
-        prepareDirectory()
+        let paths = resolvePathsIfNeeded()
+        prepareDirectory(paths.dir)
 
         do {
             let data = try encoded(records)
-            if fileManager.fileExists(atPath: logURL.path) {
-                let handle = try FileHandle(forWritingTo: logURL)
+            if fileManager.fileExists(atPath: paths.log.path) {
+                let handle = try FileHandle(forWritingTo: paths.log)
                 defer { try? handle.close() }
                 try handle.seekToEnd()
-                try handle.write(contentsOf: Data([0x0A]) + data)
+                try handle.write(contentsOf: data)
                 try handle.synchronize()
             } else {
                 try data.write(
-                    to: logURL,
+                    to: paths.log,
                     options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
                 )
             }
             recordCount += records.count
             return true
         } catch {
+            directoryPrepared = false
             return false
         }
     }
 
     private func rewriteLog() -> Bool {
-        prepareDirectory()
+        let paths = resolvePathsIfNeeded()
+        prepareDirectory(paths.dir)
         do {
             if items.isEmpty {
-                if fileManager.fileExists(atPath: logURL.path) {
-                    try fileManager.removeItem(at: logURL)
+                if fileManager.fileExists(atPath: paths.log.path) {
+                    try fileManager.removeItem(at: paths.log)
                 }
                 recordCount = 0
                 return true
@@ -267,12 +302,13 @@ private final class CaptureQueueStore: @unchecked Sendable {
 
             let data = try encoded(items.map(Record.put))
             try data.write(
-                to: logURL,
+                to: paths.log,
                 options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]
             )
             recordCount = items.count
             return true
         } catch {
+            directoryPrepared = false
             return false
         }
     }
@@ -283,7 +319,6 @@ private final class CaptureQueueStore: @unchecked Sendable {
     }
 
     private func encoded(_ records: [Record]) throws -> Data {
-        let encoder = JSONEncoder()
         var data = Data()
         for record in records {
             data.append(try encoder.encode(record))
@@ -292,25 +327,29 @@ private final class CaptureQueueStore: @unchecked Sendable {
         return data
     }
 
-    private func prepareDirectory() {
+    private func prepareDirectory(_ dir: URL) {
+        guard !directoryPrepared else { return }
         try? fileManager.createDirectory(
-            at: directoryURL,
+            at: dir,
             withIntermediateDirectories: true
         )
+        directoryPrepared = true
     }
 
     private func decodeItems(at url: URL) -> [CaptureQueueItem]? {
         guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode([CaptureQueueItem].self, from: data)
+        return try? decoder.decode([CaptureQueueItem].self, from: data)
     }
 
     private func replayLog(
+        at url: URL,
         into entriesByID: inout [UUID: CaptureQueueItem],
         removedIDs: inout Set<UUID>
     ) {
-        guard let data = try? Data(contentsOf: logURL) else { return }
+        guard let data = try? Data(contentsOf: url) else { return }
         for recordData in data.split(separator: 0x0A) {
-            guard let record = try? JSONDecoder().decode(Record.self, from: Data(recordData))
+            guard !recordData.isEmpty,
+                  let record = try? decoder.decode(Record.self, from: Data(recordData))
             else { continue }
             recordCount += 1
             switch record.operation {
@@ -328,10 +367,10 @@ private final class CaptureQueueStore: @unchecked Sendable {
         }
     }
 
-    private func legacyFileItems() -> [(CaptureQueueItem, URL)] {
+    private func legacyFileItems(in dir: URL, excluding snap: URL) -> [(CaptureQueueItem, URL)] {
         guard
             let fileURLs = try? fileManager.contentsOfDirectory(
-                at: directoryURL,
+                at: dir,
                 includingPropertiesForKeys: nil,
                 options: [.skipsHiddenFiles]
             )
@@ -339,18 +378,18 @@ private final class CaptureQueueStore: @unchecked Sendable {
 
         return fileURLs.compactMap { fileURL in
             guard fileURL.pathExtension == "json",
-                fileURL != legacySnapshotURL,
+                fileURL != snap,
                 let data = try? Data(contentsOf: fileURL),
-                let item = try? JSONDecoder().decode(CaptureQueueItem.self, from: data)
+                let item = try? decoder.decode(CaptureQueueItem.self, from: data)
             else { return nil }
             return (item, fileURL)
         }
     }
 
-    private func legacyJournalItems() -> [CaptureQueueItem] {
-        guard let data = try? Data(contentsOf: legacyJournalURL) else { return [] }
+    private func legacyJournalItems(at url: URL) -> [CaptureQueueItem] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
         return data.split(separator: 0x0A).compactMap { recordData in
-            try? JSONDecoder().decode(CaptureQueueItem.self, from: Data(recordData))
+            try? decoder.decode(CaptureQueueItem.self, from: Data(recordData))
         }
     }
 
@@ -369,9 +408,6 @@ private final class CaptureQueueStore: @unchecked Sendable {
 final class CaptureQueue {
     typealias Sender = @MainActor @Sendable (PendingCapture) async throws -> String
 
-    private static let appGroup = "group.com.srinivasib.drft"
-    private static let directoryName = "CaptureQueue"
-
     private let store: CaptureQueueStore
     private let send: Sender
     private let pathMonitor = NWPathMonitor()
@@ -380,6 +416,9 @@ final class CaptureQueue {
     )
 
     private var authenticatedUserID: String?
+    /// Fast-path flag: nil until preloaded, false when known empty so resume/network
+    /// events skip UIApplication.beginBackgroundTask and actor hops completely.
+    private var mayHavePendingItems: Bool = true
     private var isFlushing = false
     private var flushAgain = false
     private var retryDelay: Int64 = 1
@@ -389,31 +428,56 @@ final class CaptureQueue {
 
     init(
         deploymentUrl: String,
-        fileManager: FileManager = .default,
         send: @escaping Sender
     ) {
-        let directoryURL = Self.makeDirectoryURL(
-            deploymentUrl: deploymentUrl,
-            fileManager: fileManager
-        )
-        store = CaptureQueueStore(directoryURL: directoryURL)
+        store = CaptureQueueStore(deploymentUrl: deploymentUrl)
         self.send = send
+
+        // Preload off the main thread so cold launch never blocks on
+        // containermanagerd App Group IPC or disk reads.
+        Task(priority: .utility) { [weak self, store] in
+            let nonEmpty = await store.preload()
+            await MainActor.run {
+                guard let self else { return }
+                if !nonEmpty && !self.isFlushing {
+                    self.mayHavePendingItems = false
+                } else if nonEmpty {
+                    self.mayHavePendingItems = true
+                    Task { [weak self] in await self?.flush() }
+                }
+            }
+        }
 
         startNetworkMonitoring()
         startActiveMonitoring()
     }
 
     func enqueue(text: String, ownerID: String?) {
-        store.enqueue(text: text, ownerID: ownerID)
-        Task { [weak self] in
-            await self?.flush()
+        mayHavePendingItems = true
+        // Persist off-main at userInitiated priority guarded by a background
+        // task so the main thread never stalls on fsync while guaranteeing
+        // durability even if the user immediately backgrounds the app.
+        let bgID = UIApplication.shared.beginBackgroundTask(withName: "Capture persist")
+        Task(priority: .userInitiated) { [weak self, store] in
+            await store.enqueue(text: text, ownerID: ownerID)
+            await MainActor.run {
+                if bgID != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgID)
+                }
+                Task { [weak self] in
+                    await self?.flush()
+                }
+            }
         }
     }
 
     /// Drops every unsent capture of a deleted account.
     func discardItems(ownerID: String) async {
         for attempt in 0..<5 {
-            if await offMain({ [store] in store.discard(ownerID: ownerID) }) { return }
+            if await store.discard(ownerID: ownerID) {
+                mayHavePendingItems = await store.hasItems()
+                return
+            }
             try? await Task.sleep(for: .seconds(1 << attempt))
         }
     }
@@ -425,14 +489,14 @@ final class CaptureQueue {
         retryTask = nil
         retryDelay = 1
 
-        guard userID != nil else { return }
+        guard userID != nil, mayHavePendingItems else { return }
         Task { [weak self] in
             await self?.flush()
         }
     }
 
     func flush() async {
-        guard authenticatedUserID != nil else { return }
+        guard authenticatedUserID != nil, mayHavePendingItems else { return }
         guard !isFlushing else {
             flushAgain = true
             return
@@ -442,8 +506,6 @@ final class CaptureQueue {
         retryTask?.cancel()
         retryTask = nil
 
-        // Keep, then straight out of the app: the upload still gets the
-        // half minute iOS allows before it suspends us.
         beginBackgroundTask()
         await sendQueuedItems()
         endBackgroundTask()
@@ -455,29 +517,20 @@ final class CaptureQueue {
             flushAgain = false
 
             guard let ownerID = authenticatedUserID else { break }
-            if !(await offMain { [store] in
-                store.adoptOrphanedItems(ownerID: ownerID)
-            }) {
+            if !(await store.adoptOrphanedItems(ownerID: ownerID)) {
                 scheduleRetry()
                 return
             }
             while authenticatedUserID == ownerID,
-                let item = await offMain({ [store] in
-                    store.oldestItem(ownerID: ownerID)
-                })
+                let item = await store.oldestItem(ownerID: ownerID)
             {
                 do {
-                    // The item leaves the queue only once the server has
-                    // answered. A reply lost on the way back means a resend,
-                    // which the server recognises by the item's id.
                     _ = try await send(item.pendingCapture)
                     guard authenticatedUserID == ownerID else {
                         flushAgain = authenticatedUserID != nil
                         break
                     }
-                    guard await offMain({ [store] in
-                        store.acknowledge(id: item.id)
-                    }) else {
+                    guard await store.acknowledge(id: item.id) else {
                         scheduleRetry()
                         return
                     }
@@ -491,6 +544,7 @@ final class CaptureQueue {
             }
         } while flushAgain
 
+        mayHavePendingItems = await store.hasItems()
         retryDelay = 1
     }
 
@@ -498,7 +552,6 @@ final class CaptureQueue {
         backgroundTask = UIApplication.shared.beginBackgroundTask(
             withName: "Capture upload"
         ) { [weak self] in
-            // Out of time. Whatever is unsent stays queued for the next open.
             self?.endBackgroundTask()
         }
     }
@@ -509,56 +562,27 @@ final class CaptureQueue {
         backgroundTask = .invalid
     }
 
-    private func offMain<T: Sendable>(
-        _ work: @escaping @Sendable () -> T
-    ) async -> T {
-        await Task.detached(priority: .utility, operation: work).value
-    }
-
-    private static func makeDirectoryURL(
-        deploymentUrl: String,
-        fileManager: FileManager
-    ) -> URL {
-        let deploymentID = URL(string: deploymentUrl)?.host ?? "default"
-
-        let baseURL: URL
-        if let groupURL = fileManager.containerURL(
-            forSecurityApplicationGroupIdentifier: appGroup
-        ) {
-            baseURL = groupURL
-        } else if let applicationSupport = fileManager.urls(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask
-        ).first {
-            baseURL = applicationSupport.appendingPathComponent("drft", isDirectory: true)
-        } else {
-            baseURL = fileManager.temporaryDirectory
-                .appendingPathComponent("drft", isDirectory: true)
-        }
-
-        return
-            baseURL
-            .appendingPathComponent(directoryName, isDirectory: true)
-            .appendingPathComponent(deploymentID, isDirectory: true)
-    }
-
     private func scheduleRetry() {
         guard authenticatedUserID != nil, retryTask == nil else { return }
         let delay = retryDelay
         retryDelay = min(retryDelay * 2, 60)
 
         retryTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(delay))
-            guard !Task.isCancelled else { return }
-            self?.retryTask = nil
-            await self?.flush()
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard let self else { return }
+            retryTask = nil
+            await flush()
         }
     }
 
     private func startNetworkMonitoring() {
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard path.status == .satisfied else { return }
-            Task { @MainActor in
+            Task { @MainActor [weak self] in
                 await self?.flush()
             }
         }

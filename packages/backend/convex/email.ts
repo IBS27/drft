@@ -3,6 +3,7 @@
 import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { internal } from "./_generated/api";
+import { fetchWithTimeout } from "./fetchWithTimeout";
 
 // The delivery half of the return loop — an adapter over the selection
 // rows resurfacing.ts writes. One email, one quiet link, nothing to
@@ -107,7 +108,7 @@ export const deliver = internalAction({
       payload = preparedPayload;
     }
 
-    const response = await fetch("https://api.resend.com/emails", {
+    const response = await fetchWithTimeout("https://api.resend.com/emails", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${apiKey}`,

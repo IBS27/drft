@@ -1,15 +1,15 @@
 import { useSignIn } from "@clerk/clerk-react";
-import { AppleLogo, GithubLogo, GoogleLogo, type Icon } from "@phosphor-icons/react";
 import { useLocation } from "@tanstack/react-router";
-import { useState } from "react";
+import { useState, type ComponentType } from "react";
+import { AppleLogo, GithubLogo, type IconProps } from "../ui/Icons";
 import { LogoMark } from "../ui/Wordmark";
 
 type Strategy = "oauth_apple" | "oauth_google" | "oauth_github";
 
 // Labels follow Apple's "Continue with Apple" wording, kept uniform across providers.
-const PROVIDERS: { strategy: Strategy; label: string; Icon: Icon }[] = [
+const PROVIDERS: { strategy: Strategy; label: string; Icon?: ComponentType<IconProps> }[] = [
   { strategy: "oauth_apple", label: "Continue with Apple", Icon: AppleLogo },
-  { strategy: "oauth_google", label: "Continue with Google", Icon: GoogleLogo },
+  { strategy: "oauth_google", label: "Continue with Google" },
   { strategy: "oauth_github", label: "Continue with GitHub", Icon: GithubLogo },
 ];
 
@@ -57,10 +57,10 @@ export function SignIn() {
             } ${pending && pending !== strategy ? "opacity-40" : ""}`}
           >
             <span className="col-start-2 flex justify-center">
-              {strategy === "oauth_google" ? (
-                <GoogleMark />
-              ) : (
+              {Icon ? (
                 <Icon aria-hidden="true" weight="fill" className="text-[19px]" />
+              ) : (
+                <GoogleMark />
               )}
             </span>
             <span className="text-left">{label}</span>

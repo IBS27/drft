@@ -1,21 +1,20 @@
-import { Graph } from "@phosphor-icons/react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useConvexAuth, usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { useDesktop } from "../features/ui/useDesktop";
 import { ConnectionsGraph } from "../features/connections/ConnectionsGraph";
 import { useGroupLayouts } from "../features/connections/useGroupLayouts";
-import { localDate } from "../features/thoughts/format";
+import { useToday } from "../features/thoughts/useToday";
+import { Graph } from "../features/ui/Icons";
 import { PageHeader } from "../features/ui/PageHeader";
 
 export const Route = createFileRoute("/connections")({
   component: Connections,
 });
 
-// A page reads each thought, its links and the thought at the other end of
-// each — up to 51 lookups a thought — so 80 is as many as one query can
-// carry within Convex's limit on lookups (4,096) whatever the links.
+// Fallback page size when the legacy per-thought path is used; once edges carry
+// their owner, the backend returns the entire connected graph in page 1.
 const PAGE_SIZE = 80;
 
 // Connections is the desk's widest room: every thought gets the canvas,
@@ -34,10 +33,9 @@ function Connections() {
     if (status === "CanLoadMore") loadMore(PAGE_SIZE);
   }, [loadMore, status]);
 
-  // Today's returned thought is named a little firmer, which changes its
-  // group's layout — so the map waits for the live answer rather than
-  // laying out once for a remembered one and again for the real one.
-  const [date] = useState(() => localDate(Date.now()));
+  // Share the exact same `date` key as `Rail` so Convex deduplicates this
+  // subscription with zero extra server work.
+  const { date } = useToday();
   const collection = useQuery(
     api.thoughts.collection,
     isAuthenticated && desktop ? { date } : "skip",

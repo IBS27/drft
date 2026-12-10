@@ -1,17 +1,18 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { memo, useMemo } from "react";
+import { openSearch } from "../features/search/openSearch";
+import { CaptureField } from "../features/thoughts/CaptureField";
+import { ageLabel, orderRows, GROUP_LABEL } from "../features/thoughts/format";
+import { useCollection } from "../features/thoughts/useCollection";
+import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
+import { useToday } from "../features/thoughts/useToday";
 import {
   ArrowBendUpLeft,
   BookmarkSimple,
   CaretRight,
   GearSix,
   MagnifyingGlass,
-} from "@phosphor-icons/react";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { memo, useEffect, useMemo, useState } from "react";
-import { openSearch } from "../features/search/openSearch";
-import { CaptureField } from "../features/thoughts/CaptureField";
-import { ageLabel, localDate, orderRows, GROUP_LABEL } from "../features/thoughts/format";
-import { useCollection } from "../features/thoughts/useCollection";
-import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
+} from "../features/ui/Icons";
 import { SkeletonRows } from "../features/ui/Skeleton";
 import { useDesktop } from "../features/ui/useDesktop";
 import { Wordmark } from "../features/ui/Wordmark";
@@ -21,8 +22,6 @@ export const Route = createFileRoute("/")({ component: Collection });
 
 const NO_ROWS: Row[] = [];
 
-// Header places on phones: quiet ghost controls with full 44px targets, so
-// capture is the only framed thing at the top of the screen.
 const HEADER_PILL =
   "inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-[14.5px] font-medium text-ink transition-colors hover:bg-tint lg:hidden";
 
@@ -36,53 +35,38 @@ type Row = {
   heldAt?: number;
 };
 
-// One room: on wide screens the collection lives in the edge rail
-// (routes/__root) and capture sits alone at the center; narrower, capture
-// at the top with the collection stacked below: today's returned thought,
-// then today / this week / earlier, first line verbatim. Only the one in
-// use is rendered — a collection drawn twice, half of it hidden, is twice
-// the rows to build and keep.
 function Collection() {
   const desktop = useDesktop();
-  // Epoch milliseconds, not a Date: a primitive keeps the every-30s tick
-  // from invalidating the memo of every row it passes through.
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const date = useMemo(() => localDate(now), [now]);
+  const { date, dayStart: now } = useToday();
   const data = useCollection(date);
-
-  // One prewarm cache for the whole list, not one per row.
   const prewarm = useThoughtPrewarm();
 
   const loading = data === undefined;
   const thoughts: Row[] = data?.thoughts ?? NO_ROWS;
-  const { pinned, groups } = useMemo(
-    () => orderRows(thoughts, data?.resurfacedId ?? null, now),
-    [thoughts, data?.resurfacedId, now],
-  );
+  const resurfacedId = data?.resurfacedId ?? null;
 
-  // While the collection is on its way, assume it has rows: capture keeps
-  // its place at the top and the skeletons hold the list's, so the page
-  // settles without moving under you.
+  // On desktop, Rail renders the grouped list; home only needs today's pinned
+  // thought — skip running orderRows across 500 thoughts just to discard groups.
+  const { pinned, groups } = useMemo(() => {
+    if (desktop) {
+      const found =
+        resurfacedId !== null
+          ? (thoughts.find((t) => t._id === resurfacedId) ?? null)
+          : null;
+      return { pinned: found, groups: [] };
+    }
+    return orderRows(thoughts, resurfacedId, now);
+  }, [desktop, thoughts, resurfacedId, now]);
+
   const hasList = loading || thoughts.length > 0;
-
 
   return (
     <main className="flex min-h-dvh flex-col">
-      {/* Below lg the rail is gone, so the header carries the way to find
-          and settings; on wide screens only the count stays up here, and
-          the header lets clicks through to the rail it spans. */}
       <header className="relative z-10 flex h-14 items-center justify-between pr-2 pl-5 lg:pointer-events-none lg:h-8 lg:justify-end lg:pr-7">
         <span className="lg:hidden">
           <Wordmark />
         </span>
         <span className="flex items-center gap-0.5">
-          {/* Held and Resting share the header on phones, by name, so
-              capture sits right under it. */}
           <Link to="/held" className={HEADER_PILL}>
             Held
           </Link>
@@ -104,8 +88,6 @@ function Collection() {
       </header>
 
       <div className="flex flex-1 flex-col lg:pl-72 xl:pl-80">
-        {/* Capture is the first thing on screen, before any query answers:
-            the field is focused and typeable at 0ms. */}
         <section
           className={
             hasList
@@ -113,7 +95,7 @@ function Collection() {
               : "flex flex-1 flex-col items-center justify-center px-4 pb-24 sm:px-6"
           }
         >
-          <CaptureField now={now} />
+          <CaptureField />
           {desktop && pinned && (
             <div data-capture className="mt-6 hidden w-full max-w-[608px] lg:block">
               <BackToday t={pinned} prewarm={prewarm} wide />
@@ -150,14 +132,11 @@ function Collection() {
             )}
           </section>
         )}
-
       </div>
     </main>
   );
 }
 
-
-// Today's returned thought, held apart above the groups.
 function BackToday({
   t,
   prewarm,
@@ -198,11 +177,6 @@ function BackToday({
   );
 }
 
-// Memoized on plain values — the thought's id and words, its age as a
-// string — so the tick redraws only the rows whose age reads differently,
-// and a fresh answer from the server (all-new objects) only the rows that
-// changed. Rows after the first in a group are parted by a hairline, which
-// steps aside on either edge of a hovered row.
 const ThoughtRow = memo(function ThoughtRow({
   id,
   preview,
@@ -225,11 +199,11 @@ const ThoughtRow = memo(function ThoughtRow({
       onPointerEnter={() => prewarm(id)}
       onPointerDown={() => prewarm(id)}
       onFocus={() => prewarm(id)}
-      className={`flex items-baseline gap-5 rounded-card px-4 py-3.5 text-[16px] text-ink transition-colors hover:bg-tint [--inset:16px] ${
+      className={`cv-row flex items-baseline gap-5 rounded-card px-4 py-3.5 text-[16px] text-ink transition-colors hover:bg-tint [--inset:16px] ${
         divided ? "divided" : ""
       }`}
     >
-      <span className="line-clamp-2 min-w-0 flex-1 leading-[1.4] text-balance">{preview}</span>
+      <span className="line-clamp-2 min-w-0 flex-1 leading-[1.4]">{preview}</span>
       <span className="inline-flex min-w-[4.5rem] flex-none items-baseline justify-end gap-1 text-[13px] text-pl tabular-nums">
         {held && (
           <BookmarkSimple weight="fill" aria-label="held" className="translate-y-[1px] text-[10px] text-faint" />

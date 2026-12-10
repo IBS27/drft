@@ -24,6 +24,8 @@ import {
 // delivery (email.ts) is an adapter over the rows this writes. See
 // docs/experience.html §03.
 
+declare const process: { env: Record<string, string | undefined> };
+
 const MIN_GAP_MS = 20 * 3_600_000;
 // Due users handed out per tick transaction: far inside what one mutation
 // may read and schedule, and a busy quarter hour just takes more pages.
@@ -109,27 +111,40 @@ async function returnToday(
   const send = sendMinutes(settings.sendTime);
   if (minutesOfDay < send) return localInstant(timezone, date, send);
 
-  const today = await ctx.db
+  // One query covers the common path: the newest resurfacing is either
+  // today's row or the most recent prior day (for the 20h travel floor).
+  // Only when travel west left a row dated ahead of `date` do we also
+  // look up `date` directly.
+  const latest = await ctx.db
     .query("resurfacings")
-    .withIndex("by_user_date", (q) => q.eq("userId", userId).eq("date", date))
+    .withIndex("by_user_date", (q) => q.eq("userId", userId))
+    .order("desc")
     .first();
+  const today =
+    latest?.date === date
+      ? latest
+      : latest && latest.date > date
+        ? await ctx.db
+            .query("resurfacings")
+            .withIndex("by_user_date", (q) =>
+              q.eq("userId", userId).eq("date", date),
+            )
+            .first()
+        : null;
   if (today) {
     if (today.deliveredAt !== undefined)
       return localInstant(timezone, nextDate(date), send);
-    await ctx.scheduler.runAfter(0, internal.email.deliver, {
-      resurfacingId: today._id,
-    });
+    if (process.env.RETURN_EMAIL_ALLOWED === "1") {
+      await ctx.scheduler.runAfter(0, internal.email.deliver, {
+        resurfacingId: today._id,
+      });
+    }
     return now;
   }
 
   // "One per day" by the wall clock too: a timezone change can start
   // a new local date hours after the last send — the floor keeps
   // travel from ever producing two emails in one waking day.
-  const latest = await ctx.db
-    .query("resurfacings")
-    .withIndex("by_user_date", (q) => q.eq("userId", userId))
-    .order("desc")
-    .first();
   // That same travel can leave a row dated ahead of today (chosen under
   // a clock further east). It becomes "today's" when the date does, so
   // the next look is no later than tomorrow's time.
@@ -156,7 +171,9 @@ async function returnToday(
     userId,
   });
   await markReturned(ctx, thoughtId, resurfacingId);
-  await ctx.scheduler.runAfter(0, internal.email.deliver, { resurfacingId });
+  if (process.env.RETURN_EMAIL_ALLOWED === "1") {
+    await ctx.scheduler.runAfter(0, internal.email.deliver, { resurfacingId });
+  }
   return now;
 }
 
@@ -201,36 +218,45 @@ async function select(
   userId: string,
   now: number,
 ): Promise<Selection> {
-  const neverReturned = await ctx.db
-    .query("thoughts")
-    .withIndex("by_user_status_lastReturnedAt", (q) =>
-      q.eq("userId", userId).eq("status", "open").eq("lastReturnedAt", undefined),
-    )
-    .first();
+  const [neverReturned, leastRecent] = await Promise.all([
+    ctx.db
+      .query("thoughts")
+      .withIndex("by_user_status_lastReturnedAt", (q) =>
+        q.eq("userId", userId).eq("status", "open").eq("lastReturnedAt", undefined),
+      )
+      .first(),
+    ctx.db
+      .query("thoughts")
+      .withIndex("by_user_status_lastReturnedAt", (q) =>
+        q.eq("userId", userId).eq("status", "open").gte("lastReturnedAt", 0),
+      )
+      .first(),
+  ]);
   if (neverReturned && neverReturned.createdAt <= now - MIN_AGE_MS)
     return { thoughtId: neverReturned._id, eligibleAt: now };
 
-  // Anything returned was old enough when it returned, so the age filter
-  // passes the first row; it only guards hand-made history.
-  const cooledDown = await ctx.db
-    .query("thoughts")
-    .withIndex("by_user_status_lastReturnedAt", (q) =>
-      q
-        .eq("userId", userId)
-        .eq("status", "open")
-        .gte("lastReturnedAt", 0)
-        .lte("lastReturnedAt", now - COOLDOWN_MS),
-    )
-    .filter((q) => q.lte(q.field("createdAt"), now - MIN_AGE_MS))
-    .first();
-  if (cooledDown) return { thoughtId: cooledDown._id, eligibleAt: now };
+  if (
+    leastRecent?.lastReturnedAt !== undefined &&
+    leastRecent.lastReturnedAt <= now - COOLDOWN_MS
+  ) {
+    if (leastRecent.createdAt <= now - MIN_AGE_MS) {
+      return { thoughtId: leastRecent._id, eligibleAt: now };
+    }
+    // Hand-made history edge case where a returned thought is younger than MIN_AGE_MS.
+    const cooledDown = await ctx.db
+      .query("thoughts")
+      .withIndex("by_user_status_lastReturnedAt", (q) =>
+        q
+          .eq("userId", userId)
+          .eq("status", "open")
+          .gte("lastReturnedAt", 0)
+          .lte("lastReturnedAt", now - COOLDOWN_MS),
+      )
+      .filter((q) => q.lte(q.field("createdAt"), now - MIN_AGE_MS))
+      .first();
+    if (cooledDown) return { thoughtId: cooledDown._id, eligibleAt: now };
+  }
 
-  const leastRecent = await ctx.db
-    .query("thoughts")
-    .withIndex("by_user_status_lastReturnedAt", (q) =>
-      q.eq("userId", userId).eq("status", "open").gte("lastReturnedAt", 0),
-    )
-    .first();
   return {
     thoughtId: null,
     eligibleAt: Math.min(
@@ -283,13 +309,15 @@ export const deliveryContext = internalQuery({
   handler: async (ctx, { resurfacingId }) => {
     const resurfacing = await ctx.db.get(resurfacingId);
     if (!resurfacing || resurfacing.userId === undefined) return null;
-    const thought = await ctx.db.get(resurfacing.thoughtId);
-    if (!thought) return null;
-    const settings = await ctx.db
-      .query("settings")
-      .withIndex("by_user", (q) => q.eq("userId", resurfacing.userId ?? ""))
-      .first();
-    if (!settings) return null;
+    const ownerId = resurfacing.userId;
+    const [thought, settings] = await Promise.all([
+      ctx.db.get(resurfacing.thoughtId),
+      ctx.db
+        .query("settings")
+        .withIndex("by_user", (q) => q.eq("userId", ownerId))
+        .first(),
+    ]);
+    if (!thought || !settings) return null;
     return {
       delivered: resurfacing.deliveredAt !== undefined,
       email: settings.email,
@@ -343,14 +371,33 @@ export const markDelivered = internalMutation({
   args: { resurfacingId: v.id("resurfacings") },
   handler: async (ctx, { resurfacingId }) => {
     const resurfacing = await ctx.db.get(resurfacingId);
-    if (resurfacing && resurfacing.deliveredAt === undefined)
+    if (resurfacing && resurfacing.deliveredAt === undefined) {
       // The stored request existed to make a retry an exact replay.
       // Once delivered there is nothing left to retry, and it is most
-      // of the row.
+      // of the row. Also advance nextDueAt to tomorrow so the next 15m tick
+      // doesn't schedule a wasted second `forUser` run for every delivered user.
       await ctx.db.patch(resurfacingId, {
         channel: "email",
         deliveredAt: Date.now(),
         emailPayload: undefined,
       });
+      if (resurfacing.userId !== undefined) {
+        const ownerId = resurfacing.userId;
+        const settings = await ctx.db
+          .query("settings")
+          .withIndex("by_user", (q) => q.eq("userId", ownerId))
+          .first();
+        if (settings) {
+          const tomorrow = localInstant(
+            settings.timezone,
+            nextDate(resurfacing.date),
+            sendMinutes(settings.sendTime),
+          );
+          if ((settings.nextDueAt ?? 0) < tomorrow) {
+            await ctx.db.patch(settings._id, { nextDueAt: tomorrow });
+          }
+        }
+      }
+    }
   },
 });

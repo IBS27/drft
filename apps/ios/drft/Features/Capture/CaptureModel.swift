@@ -1,9 +1,10 @@
-import Combine
 import Foundation
+import Observation
 import SwiftUI
 
 @MainActor
-final class CaptureModel: ObservableObject {
+@Observable
+final class CaptureModel {
     enum Phase: Equatable {
         case editing
         case fadingCapture
@@ -11,25 +12,25 @@ final class CaptureModel: ObservableObject {
         case fadingConfirmation
     }
 
-    @Published var text = "" {
+    var text = "" {
         didSet {
             if isListening, !isApplyingTranscript, text != oldValue {
                 stopDictation()
             }
         }
     }
-    @Published private(set) var isListening = false
-    @Published private(set) var phase: Phase = .editing
-    @Published private(set) var focusRequest = 0
+    private(set) var isListening = false
+    private(set) var phase: Phase = .editing
+    private(set) var focusRequest = 0
 
-    private let captureQueue: CaptureQueue
-    private let ownerIDProvider: @MainActor () -> String?
+    @ObservationIgnored private let captureQueue: CaptureQueue
+    @ObservationIgnored private let ownerIDProvider: @MainActor () -> String?
     /// Made on the first Speak tap: the audio engine and speech recogniser
     /// are slow to set up, and most captures are typed.
-    private var dictationService: DictationService?
-    private var confirmationTask: Task<Void, Never>?
-    private var dictationTask: Task<Void, Never>?
-    private var isApplyingTranscript = false
+    @ObservationIgnored private var dictationService: DictationService?
+    @ObservationIgnored private var confirmationTask: Task<Void, Never>?
+    @ObservationIgnored private var dictationTask: Task<Void, Never>?
+    @ObservationIgnored private var isApplyingTranscript = false
 
     init(
         captureQueue: CaptureQueue,
@@ -39,14 +40,17 @@ final class CaptureModel: ObservableObject {
         self.ownerIDProvider = ownerIDProvider
     }
 
+    private var hasNonWhitespaceText: Bool {
+        text.contains { !$0.isWhitespace }
+    }
+
     var canKeep: Bool {
-        phase == .editing && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        phase == .editing && hasNonWhitespaceText
     }
 
     /// Nothing in progress: an empty field, not listening, no confirmation playing.
     var isIdle: Bool {
-        phase == .editing && !isListening
-            && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        phase == .editing && !isListening && !hasNonWhitespaceText
     }
 
     var isCaptureVisible: Bool {
@@ -102,7 +106,9 @@ final class CaptureModel: ObservableObject {
         dictationTask?.cancel()
         dictationTask = nil
         dictationService?.stop()
-        isListening = false
+        if isListening {
+            isListening = false
+        }
     }
 
     func keep() {

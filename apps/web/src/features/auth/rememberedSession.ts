@@ -1,4 +1,5 @@
 import { clearGroupLayouts } from "../connections/layoutStore";
+import { clearEnsuredSettings } from "../settings/useEnsureSettings";
 import { clearCachedQueries } from "../thoughts/useCachedQuery";
 import { discardPendingCaptures } from "../thoughts/pendingCaptures";
 import { clearAuthLog } from "./authLog";
@@ -9,6 +10,7 @@ import { writeSeenUser } from "./seenUser";
 export function clearRememberedSession(): void {
   writeSeenUser(null);
   clearCachedQueries();
+  clearEnsuredSettings();
   clearGroupLayouts();
 }
 

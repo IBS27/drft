@@ -11,6 +11,15 @@ const LABEL_EMS = 15.2;
 
 const widthCache = new Map<string, number>();
 let measureContext: CanvasRenderingContext2D | null = null;
+let cachedFontFamily = "";
+let lastAppliedFont = "";
+
+function bodyFontFamily(): string {
+  if (!cachedFontFamily) {
+    cachedFontFamily = getComputedStyle(document.body).fontFamily;
+  }
+  return cachedFontFamily;
+}
 
 // A line's rendered width in Geist, measured once the font has loaded.
 function textWidth(text: string, voice: Voice): number {
@@ -19,7 +28,11 @@ function textWidth(text: string, voice: Voice): number {
   if (cached !== undefined) return cached;
   measureContext ??= document.createElement("canvas").getContext("2d");
   if (!measureContext) return text.length * voice.size * 0.51;
-  measureContext.font = `${voice.weight} ${voice.size}px ${getComputedStyle(document.body).fontFamily}`;
+  const font = `${voice.weight} ${voice.size}px ${bodyFontFamily()}`;
+  if (font !== lastAppliedFont) {
+    measureContext.font = font;
+    lastAppliedFont = font;
+  }
   const width = measureContext.measureText(text).width;
   if (document.fonts.status === "loaded") widthCache.set(key, width);
   return width;
@@ -68,10 +81,18 @@ function labelLines(text: string, voice: Voice): string[] {
   // A whole thought on two lines breaks where the lines come out most even.
   if (lines.length === 2) {
     let best = lines;
+    let bestWidest = Math.max(width(best[0]), width(best[1]));
     for (let i = 1; i < words.length; i += 1) {
-      const pair = [words.slice(0, i).join(" "), words.slice(i).join(" ")];
-      const widest = Math.max(...pair.map(width));
-      if (widest <= max && widest < Math.max(...best.map(width))) best = pair;
+      const first = words.slice(0, i).join(" ");
+      const w0 = width(first);
+      if (w0 > max || w0 >= bestWidest) continue;
+      const second = words.slice(i).join(" ");
+      const w1 = width(second);
+      const widest = w0 > w1 ? w0 : w1;
+      if (widest <= max && widest < bestWidest) {
+        best = [first, second];
+        bestWidest = widest;
+      }
     }
     return best;
   }
@@ -86,10 +107,15 @@ function nodeRadius(connected: number): number {
 export function shape(text: string, connected: number, returned: boolean): Shape {
   const voice = returned ? TODAY : PLAIN;
   const lines = labelLines(text, voice);
+  let w = 0;
+  for (let i = 0; i < lines.length; i += 1) {
+    const lw = textWidth(lines[i], voice);
+    if (lw > w) w = lw;
+  }
   return {
     r: nodeRadius(connected),
     lines,
-    w: Math.max(...lines.map((line) => textWidth(line, voice))),
+    w,
     h: lines.length * voice.leading,
     voice,
   };

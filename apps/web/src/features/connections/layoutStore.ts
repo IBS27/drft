@@ -12,7 +12,7 @@ const STORE = "groups";
 // Moves when the same group would be laid out differently (anything in
 // cluster.ts that changes where dots land): opening at a new version
 // empties the store.
-const VERSION = 1;
+const VERSION = 2;
 
 // Groups already laid out this session, by what they hold, so a change to
 // one group leaves the others exactly as they were. Holds the current map
@@ -20,6 +20,8 @@ const VERSION = 1;
 export const laidOut = new Map<string, Group>();
 
 let opening: Promise<IDBDatabase> | undefined;
+const encoder = new TextEncoder();
+const digestCache = new Map<string, Promise<string>>();
 
 function open(): Promise<IDBDatabase> {
   opening ??= new Promise<IDBDatabase>((resolve, reject) => {
@@ -56,16 +58,31 @@ function finished(transaction: IDBTransaction): Promise<void> {
 }
 
 // A group's key holds its thoughts' words; what's stored is named by a
-// digest of it instead, under the user it belongs to.
-async function nameOf(userId: string, key: string): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
-  const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
-  return `${userId}:${hex}`;
+// digest of it instead, under the user it belongs to. Memoized so read,
+// write, and prune don't re-run SHA-256 on the same keys.
+function nameOf(userId: string, key: string): Promise<string> {
+  const cacheKey = `${userId}\0${key}`;
+  const cached = digestCache.get(cacheKey);
+  if (cached) return cached;
+  if (digestCache.size >= 512) digestCache.clear();
+  const promise = crypto.subtle
+    .digest("SHA-256", encoder.encode(key))
+    .then((digest) => {
+      const bytes = new Uint8Array(digest);
+      let hex = "";
+      for (let i = 0; i < bytes.length; i += 1) {
+        hex += bytes[i].toString(16).padStart(2, "0");
+      }
+      return `${userId}:${hex}`;
+    });
+  digestCache.set(cacheKey, promise);
+  return promise;
 }
 
 // The kept layouts among `keys`, by key.
 export async function readGroups(userId: string, keys: string[]): Promise<Map<string, Group>> {
   const found = new Map<string, Group>();
+  if (keys.length === 0) return found;
   try {
     const names = await Promise.all(keys.map((key) => nameOf(userId, key)));
     const store = (await open()).transaction(STORE).objectStore(STORE);
@@ -89,14 +106,22 @@ export async function readGroups(userId: string, keys: string[]): Promise<Map<st
   return found;
 }
 
-export async function writeGroup(userId: string, key: string, group: Group): Promise<void> {
+// Persists multiple laid-out groups in a single IndexedDB transaction.
+export async function writeGroups(
+  userId: string,
+  entries: Array<{ key: string; group: Group }>,
+): Promise<void> {
+  if (entries.length === 0) return;
   try {
-    const name = await nameOf(userId, key);
+    const names = await Promise.all(entries.map((entry) => nameOf(userId, entry.key)));
     const transaction = (await open()).transaction(STORE, "readwrite");
-    transaction.objectStore(STORE).put(group, name);
+    const store = transaction.objectStore(STORE);
+    for (let i = 0; i < entries.length; i += 1) {
+      store.put(entries[i].group, names[i]);
+    }
     await finished(transaction);
   } catch {
-    // It will be laid out again next time.
+    // They will be laid out again next time.
   }
 }
 
@@ -107,7 +132,7 @@ export async function keepOnlyGroups(userId: string, keys: string[]): Promise<vo
     const keep = new Set(await Promise.all(keys.map((key) => nameOf(userId, key))));
     const transaction = (await open()).transaction(STORE, "readwrite");
     const store = transaction.objectStore(STORE);
-    const mine = IDBKeyRange.bound(`${userId}:`, `${userId}:￿`);
+    const mine = IDBKeyRange.bound(`${userId}:`, `${userId}:\uffff`);
     const request = store.getAllKeys(mine);
     request.onsuccess = () => {
       for (const name of request.result) if (!keep.has(String(name))) store.delete(name);
@@ -123,6 +148,7 @@ export async function keepOnlyGroups(userId: string, keys: string[]): Promise<vo
 // the first load.
 export function clearGroupLayouts(): void {
   laidOut.clear();
+  digestCache.clear();
   try {
     opening = undefined;
     window.indexedDB.deleteDatabase(DB);

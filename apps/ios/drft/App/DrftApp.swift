@@ -5,8 +5,8 @@ import SwiftUI
 @MainActor
 @main
 struct DrftApp: App {
-    @StateObject private var authService: AuthService
-    @StateObject private var convexService: ConvexService
+    @State private var authService: AuthService
+    @State private var convexService: ConvexService
     @State private var captureFocusRequest = 0
     private let captureQueue: CaptureQueue
 
@@ -42,8 +42,8 @@ struct DrftApp: App {
         }
         authService.load()
 
-        _authService = StateObject(wrappedValue: authService)
-        _convexService = StateObject(wrappedValue: convexService)
+        _authService = State(initialValue: authService)
+        _convexService = State(initialValue: convexService)
         self.captureQueue = captureQueue
     }
 

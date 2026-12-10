@@ -95,6 +95,8 @@ export default defineSchema({
   })
     .index("by_from_and_dismissedAt", ["fromId", "dismissedAt"])
     .index("by_to_and_dismissedAt", ["toId", "dismissedAt"])
+    // All live edges for one user in a single scan (connections map & held board).
+    .index("by_user_dismissedAt", ["userId", "dismissedAt"])
     // "Are these two already linked?" as a point lookup, however many
     // links either thought has.
     .index("by_from_and_to", ["fromId", "toId"]),

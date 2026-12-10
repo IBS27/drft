@@ -93,7 +93,7 @@
   --color-switch: var(--switch);
   --color-danger: var(--danger);
   --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   /* One radius for surfaces (rows, panels, fields); controls are pills. */
   --radius-card: 10px;
   --shadow-lift: var(--lift);

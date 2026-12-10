@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The one-time question before any thought text is sent to OpenAI.
 struct ConnectionsConsentView: View {
-    @ObservedObject var convexService: ConvexService
+    let convexService: ConvexService
     @State private var pending: Bool?
     @State private var failed = false
     @State private var attempt = 0
