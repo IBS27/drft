@@ -80,7 +80,10 @@ function landingSite(): Plugin {
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? '/', 'http://localhost')
         const landingHome =
-          url.pathname === '/' && !url.searchParams.has('signin') && !isSignedIn(req.headers.cookie)
+          url.pathname === '/' &&
+          !url.searchParams.has('signin') &&
+          !url.searchParams.has('__clerk_handshake') &&
+          !isSignedIn(req.headers.cookie)
         const page = landingHome ? '/index.html' : LANDING_PAGES[url.pathname]
         if (!page && !LANDING_ASSETS.test(url.pathname)) return next()
 
