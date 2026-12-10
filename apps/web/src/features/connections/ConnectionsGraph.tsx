@@ -1,28 +1,31 @@
 import { useNavigate } from "@tanstack/react-router";
 import {
+  useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
-  type WheelEvent as ReactWheelEvent,
 } from "react";
+import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { dateLine } from "../thoughts/format";
+import { useThoughtPrewarm } from "../thoughts/useThoughtPrewarm";
 import {
   bend,
   HALO,
   LABEL_GAP,
+  LEGEND_GAP,
   MAX_SCALE,
   MIN_SCALE,
   ownName,
-  type LayoutNode,
+  type Box,
   type Point,
   type ViewTransform,
 } from "./geometry";
 import type { GraphThought } from "./groups";
 import { placeLabels } from "./labels";
-import { LEGEND_GAP, type Layout } from "./pack";
+import type { Layout } from "./pack";
 import type { GroupLayouts } from "./useGroupLayouts";
 import { useMapLayout } from "./useMapLayout";
 
@@ -33,37 +36,50 @@ const NO_MAP: Layout = { nodes: [], links: [], fit: { x: 0, y: 0, scale: 1 }, bo
 // here. `map` is null until the first one is ready.
 export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) {
   const navigate = useNavigate();
+  const prewarm = useThoughtPrewarm();
   const frameRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const worldRef = useRef<SVGGElement>(null);
   const pan = useRef<
-    { pointerId: number; origin: Point; transform: ViewTransform } | undefined
+    { pointerId: number; origin: Point; transform: ViewTransform; current: ViewTransform; raf?: number } | undefined
   >(undefined);
+  const [dragging, setDragging] = useState(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [activeId, setActiveId] = useState<string | null>(null);
   // Set once the reader pans or zooms; until then the map stays fitted.
   const [userView, setUserView] = useState<ViewTransform | null>(null);
 
+  // Debounce subsequent resizes (rounded to integer pixels) so dragging the
+  // window border doesn't thrash worker spawns on every pixel.
   useEffect(() => {
     const frame = frameRef.current;
     if (!frame) return;
+    let timer: number | undefined;
+    let initialized = false;
     const observer = new ResizeObserver(([entry]) => {
-      setSize({
-        width: entry.contentRect.width,
-        height: entry.contentRect.height,
-      });
+      const width = Math.round(entry.contentRect.width);
+      const height = Math.round(entry.contentRect.height);
+      if (!initialized) {
+        initialized = true;
+        setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+        return;
+      }
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+      }, 120);
     });
     observer.observe(frame);
-    return () => observer.disconnect();
+    return () => {
+      window.clearTimeout(timer);
+      observer.disconnect();
+    };
   }, []);
 
-  // Groups take their shape from what they hold alone; a resize only
-  // packs them again. What's drawn is the last map packed, whole: its
-  // thoughts with its layout.
   const packed = useMapLayout(latest, size.width, size.height);
   const map = packed?.map ?? null;
   const layout = packed?.layout ?? NO_MAP;
-  // Today's returned thought: the one "now" on the map.
   const returnedId = map?.returnedId ?? null;
-  // The thoughts as they are now, by id: the layout only says where each sits.
   const thoughts = useMemo(
     () => new Map<string, GraphThought>(map?.thoughts.map((thought) => [thought._id, thought])),
     [map],
@@ -73,6 +89,10 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
     [map],
   );
   const view = userView ?? layout.fit;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  const scale = view.scale;
+
   // The legend keeps to the page title's column (688px, 40px padding), so the
   // page has one left edge even where the map spreads wider.
   const titleX0 = (size.width - Math.min(size.width, 688)) / 2 + 40;
@@ -80,8 +100,6 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      // The find sheet can stand open over this page; while it does,
-      // escape belongs to it (see features/search/FindSheet).
       if (document.querySelector("[data-overlay]") !== null) return;
       void navigate({ to: "/" });
     };
@@ -89,10 +107,64 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [navigate]);
 
+  // Native non-passive wheel listener with rAF coalescing so pinch/scroll zoom
+  // never triggers React passive-listener warnings or multiple commits per frame.
+  useEffect(() => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    let raf: number | undefined;
+    let pendingDelta = 0;
+    let lastClientX = 0;
+    let lastClientY = 0;
+    const onWheel = (event: WheelEvent) => {
+      event.preventDefault();
+      pendingDelta += event.deltaY;
+      lastClientX = event.clientX;
+      lastClientY = event.clientY;
+      if (raf !== undefined) return;
+      raf = window.requestAnimationFrame(() => {
+        raf = undefined;
+        const frame = frameRef.current;
+        if (!frame) return;
+        const rect = frame.getBoundingClientRect();
+        const cur = viewRef.current;
+        const cursorX = lastClientX - rect.left;
+        const cursorY = lastClientY - rect.top;
+        const nextScale = Math.min(
+          MAX_SCALE,
+          Math.max(MIN_SCALE, cur.scale * Math.exp(-pendingDelta * 0.0012)),
+        );
+        pendingDelta = 0;
+        const worldX = (cursorX - cur.x) / cur.scale;
+        const worldY = (cursorY - cur.y) / cur.scale;
+        const nextView: ViewTransform = {
+          x: cursorX - worldX * nextScale,
+          y: cursorY - worldY * nextScale,
+          scale: nextScale,
+        };
+        viewRef.current = nextView;
+        setUserView(nextView);
+      });
+    };
+    svg.addEventListener("wheel", onWheel, { passive: false });
+    return () => {
+      svg.removeEventListener("wheel", onWheel);
+      if (raf !== undefined) window.cancelAnimationFrame(raf);
+    };
+  }, [map]);
+
   const byId = useMemo(
     () => new Map(layout.nodes.map((node) => [node.id, node])),
     [layout.nodes],
   );
+  const ownNames = useMemo(() => {
+    const out = new Map<string, Box>();
+    for (let i = 0; i < layout.nodes.length; i += 1) {
+      const n = layout.nodes[i];
+      out.set(n.id, ownName(n));
+    }
+    return out;
+  }, [layout.nodes]);
   const degree = useMemo(() => {
     const values = new Map<string, number>();
     for (const link of layout.links) {
@@ -112,19 +184,44 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
   }, [activeId, layout.links]);
   const active = activeId && byId.has(activeId) ? thoughts.get(activeId) : undefined;
 
+  // Precompute scaled edge paths and positions: depends ONLY on `scale` (not pan x/y).
+  const scaledEdges = useMemo(() => {
+    const list: Array<{ id: string; sourceId: string; targetId: string; d: string }> = [];
+    for (let i = 0; i < layout.links.length; i += 1) {
+      const link = layout.links[i];
+      const source = byId.get(link.sourceId);
+      const target = byId.get(link.targetId);
+      if (!source || !target) continue;
+      const sName = ownNames.get(source.id) ?? ownName(source);
+      const tName = ownNames.get(target.id) ?? ownName(target);
+      const { from, via, to } = bend(
+        { x: (source.x ?? 0) * scale, y: (source.y ?? 0) * scale },
+        sName,
+        { x: (target.x ?? 0) * scale, y: (target.y ?? 0) * scale },
+        tName,
+      );
+      list.push({
+        id: link.id,
+        sourceId: link.sourceId,
+        targetId: link.targetId,
+        d: `M${from.x} ${from.y}Q${via.x} ${via.y} ${to.x} ${to.y}`,
+      });
+    }
+    return list;
+  }, [byId, layout.links, ownNames, scale]);
+
+  // Label placement depends ONLY on `scale` (never pan x/y).
   const restingLabels = useMemo(
     () =>
       placeLabels({
         nodes: layout.nodes,
         degree,
         createdAt,
-        view,
+        view: { scale },
         first: returnedId && byId.has(returnedId) ? [returnedId] : [],
       }),
-    [byId, createdAt, degree, layout.nodes, returnedId, view],
+    [byId, createdAt, degree, layout.nodes, returnedId, scale],
   );
-  // With a thought in hand, it and its neighbours are named first; the
-  // resting names that still fit stay, stepped back.
   const labels = useMemo(() => {
     if (!activeId) return restingLabels;
     const circle = [...neighbors].sort((a, b) => (degree.get(b) ?? 0) - (degree.get(a) ?? 0));
@@ -132,74 +229,89 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
       nodes: layout.nodes,
       degree,
       createdAt,
-      view,
+      view: { scale },
       first: [activeId, ...circle],
       among: restingLabels,
     });
-  }, [activeId, createdAt, degree, layout.nodes, neighbors, restingLabels, view]);
+  }, [activeId, createdAt, degree, layout.nodes, neighbors, restingLabels, scale]);
 
-  const open = (id: string) => {
-    void navigate({
-      to: "/thought/$thoughtId",
-      params: { thoughtId: id },
-    });
-  };
+  const visibleLabels = useMemo(() => {
+    const out = layout.nodes.filter((node) => labels.has(node.id));
+    if (activeId) {
+      out.sort(
+        (a, b) =>
+          Number(a.id === activeId || neighbors.has(a.id)) -
+          Number(b.id === activeId || neighbors.has(b.id)),
+      );
+    }
+    return out;
+  }, [activeId, labels, layout.nodes, neighbors]);
+
+  const open = useCallback(
+    (id: string) => {
+      void navigate({
+        to: "/thought/$thoughtId",
+        params: { thoughtId: id },
+      });
+    },
+    [navigate],
+  );
   const onNodeKeyDown = (event: ReactKeyboardEvent<SVGGElement>, id: string) => {
     if (event.key !== "Enter" && event.key !== " ") return;
     event.preventDefault();
     open(id);
   };
+  const activateNode = (id: string) => {
+    setActiveId(id);
+    prewarm(id as Id<"thoughts">);
+  };
 
   const onPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
     if ((event.target as Element).closest("[data-thought-node]")) return;
+    const start = viewRef.current;
     pan.current = {
       pointerId: event.pointerId,
       origin: { x: event.clientX, y: event.clientY },
-      transform: view,
+      transform: start,
+      current: start,
     };
+    setDragging(true);
     event.currentTarget.setPointerCapture(event.pointerId);
   };
   const onPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (!pan.current || pan.current.pointerId !== event.pointerId) return;
-    // Only a real drag hands the view to the reader — a bare click keeps
-    // the map fitted while pages are still arriving.
-    setUserView({
-      ...pan.current.transform,
-      x: pan.current.transform.x + event.clientX - pan.current.origin.x,
-      y: pan.current.transform.y + event.clientY - pan.current.origin.y,
+    const state = pan.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    const nextX = state.transform.x + event.clientX - state.origin.x;
+    const nextY = state.transform.y + event.clientY - state.origin.y;
+    state.current = { ...state.transform, x: nextX, y: nextY };
+    // Apply pan transform directly on the <g> container via rAF: zero React
+    // re-renders, zero placeLabels, zero bend recalculations while panning.
+    if (state.raf !== undefined) return;
+    state.raf = window.requestAnimationFrame(() => {
+      state.raf = undefined;
+      if (worldRef.current) {
+        worldRef.current.setAttribute("transform", `translate(${state.current.x} ${state.current.y})`);
+      }
     });
   };
   const onPointerUp = (event: ReactPointerEvent<SVGSVGElement>) => {
-    if (pan.current?.pointerId !== event.pointerId) return;
+    const state = pan.current;
+    if (!state || state.pointerId !== event.pointerId) return;
+    if (state.raf !== undefined) window.cancelAnimationFrame(state.raf);
     pan.current = undefined;
+    setDragging(false);
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
-  };
-  const onWheel = (event: ReactWheelEvent<SVGSVGElement>) => {
-    event.preventDefault();
-    const frame = frameRef.current;
-    if (!frame) return;
-    const rect = frame.getBoundingClientRect();
-    const cursor = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-    const scale = Math.min(
-      MAX_SCALE,
-      Math.max(MIN_SCALE, view.scale * Math.exp(-event.deltaY * 0.0012)),
-    );
-    const world = {
-      x: (cursor.x - view.x) / view.scale,
-      y: (cursor.y - view.y) / view.scale,
-    };
-    setUserView({
-      x: cursor.x - world.x * scale,
-      y: cursor.y - world.y * scale,
-      scale,
-    });
+    if (state.current.x !== state.transform.x || state.current.y !== state.transform.y) {
+      viewRef.current = state.current;
+      setUserView(state.current);
+    }
   };
 
-  const screen = (node: LayoutNode): Point => ({
-    x: view.x + (node.x ?? 0) * view.scale,
-    y: view.y + (node.y ?? 0) * view.scale,
-  });
+  const activeDate = useMemo(
+    () => (active ? dateLine(active.createdAt, Date.now()) : ""),
+    [active],
+  );
 
   return (
     <div
@@ -213,98 +325,90 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
       ) : (
         <>
           <svg
+            ref={svgRef}
             width={size.width}
             height={size.height}
             viewBox={`0 0 ${size.width} ${size.height}`}
-            className={`block size-full touch-none ${pan.current ? "cursor-grabbing" : "cursor-grab"}`}
+            className={`block size-full touch-none ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
             aria-label="connections between all thoughts"
             onPointerDown={onPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
-            onWheel={onWheel}
           >
-            <g aria-hidden="true" className="pointer-events-none">
-              {layout.links.map((link) => {
-                const source = byId.get(link.sourceId);
-                const target = byId.get(link.targetId);
-                if (!source || !target) return null;
-                const near = activeId === link.sourceId || activeId === link.targetId;
-                const { from, via, to } = bend(screen(source), ownName(source), screen(target), ownName(target));
+            <g ref={worldRef} transform={`translate(${view.x} ${view.y})`}>
+              <g aria-hidden="true" className="pointer-events-none">
+                {scaledEdges.map((edge) => {
+                  const near = activeId === edge.sourceId || activeId === edge.targetId;
+                  return (
+                    <path
+                      key={edge.id}
+                      d={edge.d}
+                      fill="none"
+                      className={`transition-[stroke,opacity] duration-200 ${
+                        near ? "stroke-mut" : activeId ? "map-edge opacity-40" : "map-edge"
+                      }`}
+                      strokeWidth={1}
+                    />
+                  );
+                })}
+              </g>
+
+              {layout.nodes.map((node) => {
+                const selected = node.id === activeId;
+                const near = selected || neighbors.has(node.id);
+                const connected = degree.get(node.id) ?? 0;
+                const x = (node.x ?? 0) * scale;
+                const y = (node.y ?? 0) * scale;
+                const returned = node.id === returnedId;
+                const thought = thoughts.get(node.id);
+                const resting = thought?.status === "resting";
                 return (
-                  <path
-                    key={link.id}
-                    d={`M${from.x} ${from.y}Q${via.x} ${via.y} ${to.x} ${to.y}`}
-                    fill="none"
-                    className={`transition-[stroke,opacity] duration-200 ${
-                      near ? "stroke-mut" : activeId ? "map-edge opacity-40" : "map-edge"
-                    }`}
-                    strokeWidth={1}
-                  />
+                  <g
+                    key={node.id}
+                    data-thought-node
+                    role="link"
+                    tabIndex={0}
+                    aria-label={`${thought?.text ?? ""}, ${connected} connection${connected === 1 ? "" : "s"}${resting ? ", set down" : ""}`}
+                    className={`cursor-pointer outline-none transition-opacity duration-200 ${activeId && !near ? "opacity-25" : ""}`}
+                    onPointerEnter={() => activateNode(node.id)}
+                    onPointerLeave={() => setActiveId(null)}
+                    onFocus={() => activateNode(node.id)}
+                    onBlur={() => setActiveId(null)}
+                    onClick={() => open(node.id)}
+                    onKeyDown={(event) => onNodeKeyDown(event, node.id)}
+                    transform={`translate(${x} ${y})`}
+                  >
+                    <circle r={16} fill="transparent" />
+                    {selected && <circle r={node.r + 6} className="fill-ink/10" />}
+                    {returned && !selected && <circle r={node.r + 5} className="fill-dot/15" />}
+                    <circle
+                      r={resting ? node.r - 0.6 : node.r}
+                      className={
+                        returned
+                          ? "fill-dot stroke-pg"
+                          : resting
+                            ? `fill-pg ${selected ? "stroke-ink" : "stroke-faint"}`
+                            : selected
+                              ? "fill-ink stroke-pg"
+                              : "fill-mut stroke-pg"
+                      }
+                      strokeWidth={resting ? 1.25 : 1.5}
+                    />
+                  </g>
                 );
               })}
-            </g>
 
-            {layout.nodes.map((node) => {
-              const selected = node.id === activeId;
-              const near = selected || neighbors.has(node.id);
-              const connected = degree.get(node.id) ?? 0;
-              const { x, y } = screen(node);
-              const returned = node.id === returnedId;
-              const thought = thoughts.get(node.id);
-              const resting = thought?.status === "resting";
-              return (
-                <g
-                  key={node.id}
-                  data-thought-node
-                  role="link"
-                  tabIndex={0}
-                  aria-label={`${thought?.text ?? ""}, ${connected} connection${connected === 1 ? "" : "s"}${resting ? ", set down" : ""}`}
-                  className={`cursor-pointer outline-none transition-opacity duration-200 ${activeId && !near ? "opacity-25" : ""}`}
-                  onPointerEnter={() => setActiveId(node.id)}
-                  onPointerLeave={() => setActiveId(null)}
-                  onFocus={() => setActiveId(node.id)}
-                  onBlur={() => setActiveId(null)}
-                  onClick={() => open(node.id)}
-                  onKeyDown={(event) => onNodeKeyDown(event, node.id)}
-                  transform={`translate(${x} ${y})`}
-                >
-                  <circle r={16} fill="transparent" />
-                  {selected && <circle r={node.r + 6} className="fill-ink/10" />}
-                  {returned && !selected && <circle r={node.r + 5} className="fill-dot/15" />}
-                  <circle
-                    r={resting ? node.r - 0.6 : node.r}
-                    className={
-                      returned
-                        ? "fill-dot stroke-pg"
-                        : resting
-                          ? `fill-pg ${selected ? "stroke-ink" : "stroke-faint"}`
-                          : selected
-                            ? "fill-ink stroke-pg"
-                            : "fill-mut stroke-pg"
-                    }
-                    strokeWidth={resting ? 1.25 : 1.5}
-                  />
-                </g>
-              );
-            })}
-
-            {/* Names sit above every dot and line; the ones in hand on top. */}
-            <g aria-hidden="true" className="pointer-events-none">
-              {layout.nodes
-                .filter((node) => labels.has(node.id))
-                .sort(
-                  (a, b) =>
-                    Number(a.id === activeId || neighbors.has(a.id)) -
-                    Number(b.id === activeId || neighbors.has(b.id)),
-                )
-                .map((node) => {
+              {/* Names sit above every dot and line; the ones in hand on top. */}
+              <g aria-hidden="true" className="pointer-events-none">
+                {visibleLabels.map((node) => {
                   const selected = node.id === activeId;
                   const near = selected || neighbors.has(node.id);
                   const { voice } = node;
                   const first = -((node.lines.length - 1) * voice.leading) / 2;
                   const textX = node.r + LABEL_GAP;
-                  const { x, y } = screen(node);
+                  const x = (node.x ?? 0) * scale;
+                  const y = (node.y ?? 0) * scale;
                   return (
                     <text
                       key={node.id}
@@ -325,6 +429,7 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
                     </text>
                   );
                 })}
+              </g>
             </g>
           </svg>
 
@@ -360,7 +465,7 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
               className="pointer-events-none absolute bottom-7 left-1/2 w-[min(600px,70%)] -translate-x-1/2 rounded-[16px] bg-scr/95 px-6 py-4 text-center shadow-lift ring-1 ring-line ring-inset backdrop-blur"
             >
               <div className="text-[13px] text-pl first-letter:uppercase">
-                {dateLine(active.createdAt, Date.now())}
+                {activeDate}
                 {active.status === "resting" && ", set down"}
               </div>
               <div className="mt-2 max-h-24 overflow-hidden whitespace-pre-wrap text-[18px] leading-relaxed tracking-[-0.01em] text-ink">

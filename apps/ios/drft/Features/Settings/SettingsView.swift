@@ -7,8 +7,8 @@ struct SettingsView: View {
             .replacingOccurrences(of: "_", with: " ")
     }
 
-    @ObservedObject private var authService: AuthService
-    @ObservedObject private var convexService: ConvexService
+    private let authService: AuthService
+    private let convexService: ConvexService
     @Environment(\.dismiss) private var dismiss
     @AppStorage private var dailyThoughtTime: Date
     @State private var hasEditedDailyThoughtTime = false
@@ -118,7 +118,7 @@ struct SettingsView: View {
                                         .labelsHidden()
                                         .datePickerStyle(.compact)
                                         .tint(Stillness.now)
-                                        .colorMultiply(.clear)
+                                        .opacity(0.011)
                                         .onGeometryChange(for: CGSize.self) { $0.size } action: {
                                             timePickerSize = $0
                                         }

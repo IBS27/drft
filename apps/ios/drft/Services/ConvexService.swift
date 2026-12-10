@@ -3,11 +3,13 @@ import Combine
 // ConvexMobile 0.8.1 does not yet annotate ConvexClientWithAuth as Sendable.
 @preconcurrency import ConvexMobile
 import Foundation
+import Observation
 
 @MainActor
-final class ConvexService: ObservableObject {
-    @Published private(set) var authenticatedUserID: String?
-    @Published private(set) var consent: Consent = .unknown
+@Observable
+final class ConvexService {
+    private(set) var authenticatedUserID: String?
+    private(set) var consent: Consent = .unknown
 
     /// Permission to send thought text to OpenAI for connections.
     enum Consent: Equatable {
@@ -75,21 +77,22 @@ final class ConvexService: ObservableObject {
         let sub: String
     }
 
-    private let authProvider: ClerkConvexAuthProvider
-    private let client: ConvexClientWithAuth<String>
-    private let collectionCache: CollectionCache
-    private var authStateCancellable: AnyCancellable?
-    private var consentSubscription: AnyCancellable?
-    private var consentUserID: String?
-    private var thoughtCache: [String: Thought] = [:]
-    private var thoughtRecency: [String] = []
-    private var prewarmSubscriptions: [String: AnyCancellable] = [:]
-    private var prewarmTasks: [String: Task<Void, Never>] = [:]
-    private var isLocalCachingSuspended = false
+    @ObservationIgnored private let authProvider: ClerkConvexAuthProvider
+    @ObservationIgnored private let client: ConvexClientWithAuth<String>
+    @ObservationIgnored private let collectionCache: CollectionCache
+    @ObservationIgnored private var authStateCancellable: AnyCancellable?
+    @ObservationIgnored private var consentSubscription: AnyCancellable?
+    @ObservationIgnored private var consentUserID: String?
+    @ObservationIgnored private var thoughtCache: [String: Thought] = [:]
+    @ObservationIgnored private var thoughtRecency: [String] = []
+    @ObservationIgnored private var prewarmSubscriptions: [String: AnyCancellable] = [:]
+    @ObservationIgnored private var prewarmTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var isLocalCachingSuspended = false
 
+    private static let jwtDecoder = JSONDecoder()
     private static let thoughtCacheLimit = 24
-    private static let prewarmDuration: Duration = .seconds(30)
-    private static let prewarmLimit = 8
+    private static let prewarmDuration: Duration = .seconds(6)
+    private static let prewarmLimit = 6
 
     // Debug builds (Xcode runs) use the dev deployment; Release builds on device use prod.
     #if DEBUG
@@ -111,33 +114,34 @@ final class ConvexService: ObservableObject {
         authStateCancellable = client.authState
             .receive(on: DispatchQueue.main)
             .sink { [weak self] state in
+                guard let self else { return }
                 switch state {
                 case .authenticated(let token):
                     let userID = Self.userID(from: token)
-                    if self?.authenticatedUserID == nil, userID != nil {
-                        self?.isLocalCachingSuspended = false
+                    if self.authenticatedUserID == nil, userID != nil {
+                        self.isLocalCachingSuspended = false
                     }
-                    self?.authenticatedUserID = userID
-                    self?.observeConsent(userID: userID)
+                    // Guard equality so periodic ~50s Clerk token refreshes do
+                    // not invalidate every view observing authenticatedUserID.
+                    if self.authenticatedUserID != userID {
+                        self.authenticatedUserID = userID
+                    }
+                    self.observeConsent(userID: userID)
                 case .loading, .unauthenticated:
-                    self?.authenticatedUserID = nil
-                    self?.observeConsent(userID: nil)
+                    if self.authenticatedUserID != nil {
+                        self.authenticatedUserID = nil
+                    }
+                    self.observeConsent(userID: nil)
                 }
             }
     }
 
-    /// Needs a backend that knows `clientId` and `createdAt` (deploy Convex
-    /// first). An older one rejects the call, and the capture waits in the
-    /// queue, retrying, until it is updated.
     func capture(_ capture: PendingCapture) async throws -> String {
         try await client.mutation(
             "thoughts:capture",
             with: [
                 "text": capture.text,
-                // Sent again after a lost reply, it returns the same thought.
                 "clientId": capture.clientID,
-                // When it was kept, not when it reached the server. A Double:
-                // ConvexMobile sends an Int as int64, which v.number() rejects.
                 "createdAt": (capture.createdAt.timeIntervalSince1970 * 1000).rounded(),
             ]
         )
@@ -152,7 +156,8 @@ final class ConvexService: ObservableObject {
     }
 
     func thought(id: String) -> AnyPublisher<Thought?, ClientError> {
-        client.subscribe(
+        stopPrewarmingThought(id: id)
+        return client.subscribe(
             to: "thoughts:view",
             with: ["thoughtId": id],
             yielding: Thought?.self
@@ -185,23 +190,31 @@ final class ConvexService: ObservableObject {
         }
     }
 
+    /// Prefetches a thought on touch-down and tears down the temporary
+    /// subscription as soon as the first snapshot lands (or after 6s).
     func prewarmThought(id: String) {
-        guard !isLocalCachingSuspended else { return }
+        guard !isLocalCachingSuspended, authenticatedUserID != nil else { return }
         guard thoughtCache[id] == nil, prewarmSubscriptions[id] == nil else { return }
         guard prewarmSubscriptions.count < Self.prewarmLimit else { return }
 
-        prewarmSubscriptions[id] = thought(id: id)
-            .receive(on: DispatchQueue.main)
-            .sink(
-                receiveCompletion: { [weak self] _ in
-                    self?.stopPrewarmingThought(id: id)
-                },
-                receiveValue: { [weak self] thought in
-                    if let thought {
-                        self?.cacheThought(thought)
-                    }
+        prewarmSubscriptions[id] = client.subscribe(
+            to: "thoughts:view",
+            with: ["thoughtId": id],
+            yielding: Thought?.self
+        )
+        .first()
+        .receive(on: DispatchQueue.main)
+        .sink(
+            receiveCompletion: { [weak self] _ in
+                self?.stopPrewarmingThought(id: id)
+            },
+            receiveValue: { [weak self] thought in
+                if let thought {
+                    self?.cacheThought(thought)
                 }
-            )
+                self?.stopPrewarmingThought(id: id)
+            }
+        )
         prewarmTasks[id] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.prewarmDuration)
             guard !Task.isCancelled else { return }
@@ -213,11 +226,7 @@ final class ConvexService: ObservableObject {
         isLocalCachingSuspended = false
     }
 
-    // Synchronous so the suspension is in place before the caller returns;
-    // only the on-disk clear runs asynchronously.
     func clearLocalCaches() {
-        // Sign-out subscriptions remain live briefly, so stop their cache writes
-        // before clearing data and keep them stopped until a fresh sign-in.
         isLocalCachingSuspended = true
         thoughtCache.removeAll()
         thoughtRecency.removeAll()
@@ -282,15 +291,12 @@ final class ConvexService: ObservableObject {
             "consent:setAiConnections",
             with: ["allowed": allowed]
         )
-        // Settle now rather than wait for the subscription's echo.
         if let userID, userID == consentUserID {
-            consent = .decided(aiConnections: allowed)
+            let next: Consent = .decided(aiConnections: allowed)
+            if consent != next { consent = next }
         }
     }
 
-    // Same call as the web's useEnsureSettings: creates the settings row on
-    // first sign-in and keeps the server's timezone current after travel,
-    // without touching the send time.
     func ensureSettings(timezone: String, email: String?) async throws {
         var args: [String: ConvexEncodable?] = ["timezone": timezone]
         if let email {
@@ -324,10 +330,7 @@ final class ConvexService: ObservableObject {
         }
     }
 
-    // Deletes the Clerk user and everything stored for it (account.ts).
-    // Returns once the account is gone; throws if it could not be removed.
     func deleteAccount(appleAuthorizationCode: String?) async throws {
-        // The argument is optional on the server, which rejects an explicit null.
         if let appleAuthorizationCode {
             try await client.action(
                 "account:deleteAccount",
@@ -338,12 +341,10 @@ final class ConvexService: ObservableObject {
         }
     }
 
-    // `consent:get` also answers null when unauthenticated, so only values
-    // from a subscription opened under an authenticated user count.
     private func observeConsent(userID: String?) {
         guard userID != consentUserID else { return }
         consentUserID = userID
-        consent = .unknown
+        if consent != .unknown { consent = .unknown }
         consentSubscription?.cancel()
         consentSubscription = nil
         guard userID != nil else { return }
@@ -356,9 +357,13 @@ final class ConvexService: ObservableObject {
         .sink(
             receiveCompletion: { _ in },
             receiveValue: { [weak self] record in
-                self?.consent = record.map {
+                guard let self else { return }
+                let next: Consent = record.map {
                     .decided(aiConnections: $0.aiConnections)
                 } ?? .undecided
+                if self.consent != next {
+                    self.consent = next
+                }
             }
         )
     }
@@ -374,7 +379,7 @@ final class ConvexService: ObservableObject {
         payload.append(String(repeating: "=", count: padding))
 
         guard let data = Data(base64Encoded: payload) else { return nil }
-        return try? JSONDecoder().decode(TokenClaims.self, from: data).sub
+        return try? jwtDecoder.decode(TokenClaims.self, from: data).sub
     }
 
     private func touchThought(id: String) {

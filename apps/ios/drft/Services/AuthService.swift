@@ -1,28 +1,31 @@
 import ClerkKit
-import Combine
 import Foundation
+import Observation
 
 @MainActor
-final class AuthService: ObservableObject {
-    @Published private(set) var isSignedIn = false
-    @Published private(set) var email: String?
-    @Published private(set) var captureOwnerID: String?
-    @Published private(set) var rememberedUserID: String?
-    @Published private(set) var didExplicitlySignOut = false
+@Observable
+final class AuthService {
+    private(set) var isSignedIn = false
+    private(set) var email: String?
+    private(set) var captureOwnerID: String?
+    private(set) var rememberedUserID: String?
+    private(set) var didExplicitlySignOut = false
     /// Set when this device's account was deleted, so what the device kept
     /// for it (queued captures) can be discarded.
-    @Published private(set) var deletedAccountID: String?
+    private(set) var deletedAccountID: String?
 
     private static let rememberedUserIDKey = "rememberedUserID"
     private static let dailyThoughtTimeKey = "dailyThoughtTime"
-    private let defaults: UserDefaults
-    private var eventTask: Task<Void, Never>?
-    private var isSigningOut = false
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var persistedRememberedUserID: String?
+    @ObservationIgnored private var eventTask: Task<Void, Never>?
+    @ObservationIgnored private var isSigningOut = false
 
     init() {
         defaults = UserDefaults(suiteName: "group.com.srinivasib.drft") ?? .standard
         let rememberedUserID = defaults.string(forKey: Self.rememberedUserIDKey)
         self.rememberedUserID = rememberedUserID
+        self.persistedRememberedUserID = rememberedUserID
         captureOwnerID = rememberedUserID
     }
 
@@ -41,10 +44,13 @@ final class AuthService: ObservableObject {
     func signOut() async {
         // Ignore Clerk events that arrive before its active session is replaced.
         isSigningOut = true
-        didExplicitlySignOut = true
-        captureOwnerID = nil
-        rememberedUserID = nil
-        defaults.removeObject(forKey: Self.rememberedUserIDKey)
+        if !didExplicitlySignOut { didExplicitlySignOut = true }
+        if captureOwnerID != nil { captureOwnerID = nil }
+        if rememberedUserID != nil { rememberedUserID = nil }
+        if persistedRememberedUserID != nil {
+            persistedRememberedUserID = nil
+            defaults.removeObject(forKey: Self.rememberedUserIDKey)
+        }
         do {
             try await Clerk.shared.auth.signOut()
         } catch {
@@ -85,7 +91,7 @@ final class AuthService: ObservableObject {
             else { throw error }
         }
 
-        deletedAccountID = user.id
+        if deletedAccountID != user.id { deletedAccountID = user.id }
         defaults.removeObject(forKey: Self.dailyThoughtTimeKey)
         // Clerk already ended the session with the user; this clears its
         // local state and the remembered identity.
@@ -97,17 +103,26 @@ final class AuthService: ObservableObject {
         // A deleted account never counts as signed in, even while Clerk's
         // local copy of its session lingers.
         let isDeletedAccount = user?.id != nil && user?.id == deletedAccountID
-        isSignedIn = Clerk.shared.session?.status == .active && !isDeletedAccount
-        if isSignedIn && !isSigningOut {
-            didExplicitlySignOut = false
+        let nextSignedIn = Clerk.shared.session?.status == .active && !isDeletedAccount
+        if isSignedIn != nextSignedIn {
+            isSignedIn = nextSignedIn
+        }
+        if nextSignedIn && !isSigningOut {
+            if didExplicitlySignOut { didExplicitlySignOut = false }
             if let userID = user?.id {
-                captureOwnerID = userID
-                rememberedUserID = userID
-                defaults.set(userID, forKey: Self.rememberedUserIDKey)
+                if captureOwnerID != userID { captureOwnerID = userID }
+                if rememberedUserID != userID { rememberedUserID = userID }
+                if persistedRememberedUserID != userID {
+                    persistedRememberedUserID = userID
+                    defaults.set(userID, forKey: Self.rememberedUserIDKey)
+                }
             }
         } else if didExplicitlySignOut {
-            captureOwnerID = nil
+            if captureOwnerID != nil { captureOwnerID = nil }
         }
-        email = user?.primaryEmailAddress?.emailAddress ?? user?.emailAddresses.first?.emailAddress
+        let nextEmail = user?.primaryEmailAddress?.emailAddress ?? user?.emailAddresses.first?.emailAddress
+        if email != nextEmail {
+            email = nextEmail
+        }
     }
 }

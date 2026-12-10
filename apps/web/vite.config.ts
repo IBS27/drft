@@ -119,7 +119,110 @@ function isSignedIn(cookieHeader: string | undefined): boolean {
   return uat !== undefined && uat !== '' && uat !== '0'
 }
 
+// Decode Clerk's frontend API origin from VITE_CLERK_PUBLISHABLE_KEY at build
+// time so <link rel="preconnect"> starts DNS+TLS while HTML parses (before JS
+// boots), and preload the Geist Latin woff2 font to eliminate the CSS->font waterfall.
+function clerkOriginFromKey(key: string | undefined): string | null {
+  const encoded = key?.replace(/^pk_(?:test|live)_/, '')
+  if (!encoded || encoded === key) return null
+  try {
+    const host = Buffer.from(encoded, 'base64').toString('utf8').replace(/\$$/, '')
+    return /^[\w.-]+$/.test(host) ? `https://${host}` : null
+  } catch {
+    return null
+  }
+}
+
+function headOptimizations(): Plugin {
+  return {
+    name: 'drft:head-optimizations',
+    transformIndexHtml: {
+      order: 'post',
+      handler(html, ctx) {
+        const tags: { tag: string; attrs: Record<string, string | boolean>; injectTo: 'head' }[] = []
+        const clerkOrigin = clerkOriginFromKey(process.env.VITE_CLERK_PUBLISHABLE_KEY)
+        if (clerkOrigin) {
+          tags.push({
+            tag: 'link',
+            attrs: { rel: 'preconnect', href: clerkOrigin, crossorigin: '' },
+            injectTo: 'head',
+          })
+        }
+        // Preload the primary Latin variable font emitted by @fontsource-variable/geist.
+        if (ctx.bundle) {
+          for (const fileName of Object.keys(ctx.bundle)) {
+            if (/geist-latin-wght-normal-[^/]+\.woff2$/.test(fileName)) {
+              tags.push({
+                tag: 'link',
+                attrs: {
+                  rel: 'preload',
+                  as: 'font',
+                  type: 'font/woff2',
+                  href: `/${fileName}`,
+                  crossorigin: '',
+                },
+                injectTo: 'head',
+              })
+              break
+            }
+          }
+        }
+        // Strip unreplaced %VITE_CONVEX_URL% preconnect if built without env set.
+        const cleaned = html.replace(/\s*<link rel="preconnect" href="%VITE_CONVEX_URL%"\s*\/?>/g, '')
+        return { html: cleaned, tags }
+      },
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [tanstackRouter({ target: 'react', autoCodeSplitting: true }), react(), tailwindcss(), landingSite()],
+  plugins: [
+    tanstackRouter({
+      target: 'react',
+      autoCodeSplitting: true,
+      codeSplittingOptions: {
+        // Keep the entry `/` route in the main bundle so CaptureField mounts at
+        // 0ms without an extra sequential route-chunk round trip.
+        splitBehavior: ({ routeId }) => (routeId === '/' ? [] : undefined),
+      },
+    }),
+    react(),
+    tailwindcss(),
+    landingSite(),
+    headOptimizations(),
+  ],
+  build: {
+    rolldownOptions: {
+      output: {
+        // Avoid fragmenting initial load into ~20 tiny <2KB micro-chunks while
+        // keeping heavy lazy features (connections, SignIn, settings, etc.) split.
+        codeSplitting: {
+          minSize: 12_000,
+          groups: [
+            {
+              name: 'vendor-react',
+              test: /node_modules\/(react|react-dom|scheduler)\//,
+              priority: 20,
+            },
+            {
+              name: 'vendor-convex',
+              test: /node_modules\/convex\//,
+              priority: 15,
+            },
+            {
+              name: 'vendor-clerk',
+              test: /node_modules\/@clerk\//,
+              priority: 15,
+            },
+            {
+              name: 'vendor-router',
+              test: /node_modules\/@tanstack\//,
+              priority: 15,
+            },
+          ],
+        },
+      },
+    },
+  },
 })

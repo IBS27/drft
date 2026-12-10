@@ -23,21 +23,27 @@ function validTimezone(timezone: string): boolean {
 async function upsert(
   ctx: MutationCtx,
   args: { sendTime?: string; timezone: string; email?: string },
+  onDeleting: "return" | "throw",
 ) {
   const identity = await ctx.auth.getUserIdentity();
   if (!identity) throw new Error("Not signed in");
-  // A deleted account's settings were removed first so its emails stop;
-  // nothing may bring the row back.
-  if (await isAccountDeleting(ctx, identity.subject))
-    throw new Error("Account is being deleted");
   if (args.sendTime !== undefined && !SEND_TIME.test(args.sendTime))
     throw new Error("sendTime must be HH:MM (24h)");
   if (!validTimezone(args.timezone)) throw new Error("Unknown timezone");
 
-  const existing = await ctx.db
-    .query("settings")
-    .withIndex("by_user", (q) => q.eq("userId", identity.subject))
-    .first();
+  const [deleting, existing] = await Promise.all([
+    isAccountDeleting(ctx, identity.subject),
+    ctx.db
+      .query("settings")
+      .withIndex("by_user", (q) => q.eq("userId", identity.subject))
+      .first(),
+  ]);
+  // A deleted account's settings were removed first so its emails stop;
+  // nothing may bring the row back.
+  if (deleting) {
+    if (onDeleting === "return") return null;
+    throw new Error("Account is being deleted");
+  }
   // The identity's email is the truth when the JWT carries one; a
   // client-provided value only fills a first-time gap — it never
   // overwrites an address already on file.
@@ -97,9 +103,7 @@ export const ensure = mutation({
   handler: async (ctx, args) => {
     // Runs on every load; a session that outlives its deleted account
     // simply has nothing to ensure.
-    const identity = await ctx.auth.getUserIdentity();
-    if (identity && (await isAccountDeleting(ctx, identity.subject))) return;
-    await upsert(ctx, args);
+    await upsert(ctx, args, "return");
   },
 });
 
@@ -110,6 +114,6 @@ export const save = mutation({
     email: v.optional(v.string()),
   },
   handler: async (ctx, args) => {
-    await upsert(ctx, args);
+    await upsert(ctx, args, "throw");
   },
 });

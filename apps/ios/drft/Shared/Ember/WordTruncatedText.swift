@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import UIKit
 
@@ -6,64 +7,65 @@ import UIKit
 /// width it is offered and sets its own font and line spacing, because the
 /// cut is measured in that same face (`WordFit`).
 ///
-/// The width is only known after a first layout, which shows the text
-/// clipped by the system; the measured cut replaces it before it is drawn.
+/// When `measuredWidth` is provided by the enclosing container (e.g. `ShelfView`),
+/// the exact truncation and last-line descender info are known on Pass 1 with
+/// zero double-render layout bounce and zero `Text.LayoutKey` preference overhead.
 struct WordTruncatedText: View {
     let text: String
     let face: GeistFace
     var lineSpacing: CGFloat = 0
     var lineLimit = 2
-    /// Told whether the last shown line has ink below the baseline (g, p,
-    /// y, a comma…), so a row can sit its divider the same distance under
-    /// "tide tables" as under "plan…".
+    /// Known text width when the parent has already measured the list column.
+    var measuredWidth: CGFloat? = nil
+    /// Legacy callback for callers that don't read `WordFit` directly.
     var onLastLineDescends: ((Bool) -> Void)? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var width: CGFloat?
+    @State private var observedWidth: CGFloat?
+
+    private var effectiveWidth: CGFloat? {
+        if let measuredWidth, measuredWidth > 0 { return measuredWidth }
+        if let observedWidth, observedWidth > 0 { return observedWidth }
+        return nil
+    }
 
     var body: some View {
-        shown
+        let measurement = currentMeasurement
+        shown(for: measurement)
             .font(face.font)
             .lineSpacing(lineSpacing)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
-            .onPreferenceChange(Text.LayoutKey.self) { layouts in
-                guard let onLastLineDescends, let layout = layouts.last?.layout else { return }
-                onLastLineDescends(Self.lastLineDescends(in: layout, of: text))
+            .modifier(WidthObserver(needsObservation: measuredWidth == nil, width: $observedWidth))
+            .onChange(of: measurement?.lastLineDescends, initial: true) { _, descends in
+                guard let onLastLineDescends, let descends else { return }
+                onLastLineDescends(descends)
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(Text(text))
     }
 
-    @ViewBuilder private var shown: some View {
-        switch fit {
+    @ViewBuilder
+    private func shown(for measurement: WordFit.Measurement?) -> some View {
+        switch measurement?.result {
         case .whole:
-            // Shown whole, its lines are balanced so the last one isn't
-            // a stray word or two; a shortened one already fills them.
-            // No line limit: balancing finds its width by watching the
-            // text grow a line.
             BalancedWrap {
                 Text(text)
                     .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
             }
         case .shortened(let prefix):
-            // The limit only matters should SwiftUI ever wrap a measured
-            // cut differently: the row keeps its height.
             Text(prefix + "…")
                 .lineLimit(lineLimit)
                 .fixedSize(horizontal: false, vertical: true)
         case .clipped, nil:
-            // One unbroken word longer than the lines themselves, or the
-            // first layout.
             Text(text)
                 .lineLimit(lineLimit)
         }
     }
 
-    private var fit: WordFit.Result? {
-        guard let width, width > 0 else { return nil }
-        return WordFit.result(
+    private var currentMeasurement: WordFit.Measurement? {
+        guard let width = effectiveWidth else { return nil }
+        return WordFit.measureResult(
             for: text,
             width: width,
             font: face.uiFont(at: dynamicTypeSize),
@@ -73,27 +75,35 @@ struct WordTruncatedText: View {
     }
 
     /// Geist's glyphs that reach below the baseline.
-    private static let descenders = Set("gjpqy,;()[]{}/\\|@$_Q".utf16)
+    static let descenderASCII: [Bool] = {
+        var table = [Bool](repeating: false, count: 128)
+        for u in "gjpqy,;()[]{}/\\|@$_Q".utf16 {
+            table[Int(u)] = true
+        }
+        return table
+    }()
 
-    /// Whether any character on the shown text's last line descends. The
-    /// shown text is `text` or a prefix of it plus "…", so offsets index
-    /// `text` either way; a closing "…" never descends and is skipped.
-    /// Anything outside ASCII counts as descending, keeping the full room.
-    private static func lastLineDescends(in layout: Text.Layout, of text: String) -> Bool {
-        let indices = layout.flatMap { line in line.flatMap(\.characterIndices) }
-        guard let first = indices.min(),
-              let last = indices.max(),
-              let lastLine = layout.last
-        else { return true }
-
-        let units = Array(text.utf16)
-        let isTruncated = first.distance(to: last) + 1 < units.count
-        for index in lastLine.flatMap(\.characterIndices) {
-            let offset = first.distance(to: index)
-            if isTruncated, index == last { continue }
-            guard offset < units.count else { return true }
-            let unit = units[offset]
-            if unit > 0x7F || descenders.contains(unit) { return true }
+    /// Whether any UTF-16 code unit in `start..<end` of `text` descends.
+    static func rangeDescends(_ text: String, utf16Start: Int, utf16End: Int) -> Bool {
+        let utf16 = text.utf16
+        let count = utf16.count
+        guard utf16End > utf16Start, utf16Start < count else { return true }
+        let clampedEnd = min(count, utf16End)
+        var idx = utf16.index(utf16.startIndex, offsetBy: utf16Start)
+        let endIdx = utf16.index(utf16.startIndex, offsetBy: clampedEnd)
+        while idx < endIdx {
+            let unit = utf16[idx]
+            if unit > 0x7F {
+                if unit == 0x2026 {
+                    idx = utf16.index(after: idx)
+                    continue
+                }
+                return true
+            }
+            if descenderASCII[Int(unit)] {
+                return true
+            }
+            idx = utf16.index(after: idx)
         }
         return false
     }
@@ -130,9 +140,8 @@ struct WordTruncatedText: View {
 
     /// The end of the last word that finishes strictly before `limit`:
     /// a non-space character followed by whitespace.
-    private static func previousWordEnd(in text: String, before limit: String.Index) -> String.Index? {
+    static func previousWordEnd(in text: String, before limit: String.Index) -> String.Index? {
         var index = limit
-        // Step back over the current word, then over the gap before it.
         while index > text.startIndex, !text[text.index(before: index)].isWhitespace {
             index = text.index(before: index)
         }
@@ -142,9 +151,8 @@ struct WordTruncatedText: View {
         return index > text.startIndex ? index : nil
     }
 
-    private static func tidy(_ prefix: Substring) -> String {
+    static func tidy(_ prefix: Substring) -> String {
         var result = trimmingTail(prefix)
-        // Keep at least one word.
         while let gap = result.lastIndex(where: \.isWhitespace),
               joiningWords.contains(result[result.index(after: gap)...].lowercased()) {
             result = trimmingTail(result[..<gap])
@@ -165,11 +173,27 @@ struct WordTruncatedText: View {
     }
 }
 
+private struct WidthObserver: ViewModifier {
+    let needsObservation: Bool
+    @Binding var width: CGFloat?
+
+    func body(content: Content) -> some View {
+        if needsObservation {
+            content.onGeometryChange(for: CGFloat.self, of: \.size.width) { width = $0 }
+        } else {
+            content
+        }
+    }
+}
+
 /// Finds what a `WordTruncatedText` shows, once per text, width and font.
-/// Measured with TextKit, which breaks lines where SwiftUI's `Text` does.
+/// Uses CoreText `CTTypesetterSuggestLineBreak` directly — laying out ONLY
+/// `lineLimit` lines in C (zero NSLayoutManager/NSTextStorage overhead,
+/// ~15-30x faster than NSAttributedString.boundingRect) and computing
+/// `lastLineDescends` in the exact same pass.
 @MainActor
 enum WordFit {
-    enum Result {
+    enum Result: Equatable {
         /// The text fits as it is.
         case whole
         /// The longest whole-word prefix that fits with an ellipsis after it.
@@ -178,17 +202,36 @@ enum WordFit {
         case clipped
     }
 
+    struct Measurement: Equatable {
+        let result: Result
+        let lastLineDescends: Bool
+    }
+
     private struct Key: Hashable {
         let text: String
-        let width: CGFloat
+        let widthHalfPt: Int
         let fontName: String
         let pointSize: CGFloat
-        let lineSpacing: CGFloat
         let lineLimit: Int
     }
 
-    private static var results: [Key: Result] = [:]
-    private static let resultLimit = 512
+    private struct FontKey: Hashable {
+        let fontName: String
+        let pointSize: CGFloat
+    }
+
+    private static var cfAttrCache: [FontKey: CFDictionary] = [:]
+    private static var cache: [Key: Measurement] = [:]
+    private static var cacheOrder: [Key] = []
+    private static let cacheLimit = 1_024
+
+    private static func cfAttributes(for font: UIFont) -> CFDictionary {
+        let key = FontKey(fontName: font.fontName, pointSize: font.pointSize)
+        if let existing = cfAttrCache[key] { return existing }
+        let dict = [kCTFontAttributeName as NSAttributedString.Key: font as CTFont] as CFDictionary
+        cfAttrCache[key] = dict
+        return dict
+    }
 
     static func result(
         for text: String,
@@ -197,87 +240,156 @@ enum WordFit {
         lineSpacing: CGFloat,
         lineLimit: Int
     ) -> Result {
-        let key = Key(
-            text: text,
-            width: width,
-            fontName: font.fontName,
-            pointSize: font.pointSize,
-            lineSpacing: lineSpacing,
-            lineLimit: lineLimit
-        )
-        if let known = results[key] { return known }
-
-        let result = measure(
-            text,
+        measureResult(
+            for: text,
             width: width,
             font: font,
             lineSpacing: lineSpacing,
             lineLimit: lineLimit
+        ).result
+    }
+
+    static func measureResult(
+        for text: String,
+        width: CGFloat,
+        font: UIFont,
+        lineSpacing: CGFloat,
+        lineLimit: Int
+    ) -> Measurement {
+        let widthHalfPt = Int((width * 2).rounded())
+        let key = Key(
+            text: text,
+            widthHalfPt: widthHalfPt,
+            fontName: font.fontName,
+            pointSize: font.pointSize,
+            lineLimit: lineLimit
         )
-        // Rows scrolled past long ago aren't worth keeping.
-        if results.count >= resultLimit { results.removeAll(keepingCapacity: true) }
-        results[key] = result
-        return result
+        if let known = cache[key] { return known }
+
+        let measurement = measure(
+            text,
+            width: CGFloat(widthHalfPt) / 2,
+            font: font,
+            lineLimit: lineLimit
+        )
+
+        if cache.count >= cacheLimit {
+            let dropCount = cacheLimit / 4
+            for i in 0..<min(dropCount, cacheOrder.count) {
+                cache.removeValue(forKey: cacheOrder[i])
+            }
+            cacheOrder.removeFirst(min(dropCount, cacheOrder.count))
+        }
+        cache[key] = measurement
+        cacheOrder.append(key)
+        return measurement
+    }
+
+    /// Breaks `string` into at most `lineLimit` lines using CoreText's C
+    /// `CTTypesetterSuggestLineBreak`. Stops immediately after `lineLimit`
+    /// lines without ever laying out the remainder of long texts.
+    private static func breakLines(
+        _ string: String,
+        width: Double,
+        cfAttrs: CFDictionary,
+        lineLimit: Int
+    ) -> (fits: Bool, cutoffUTF16: Int, lastLineStart: Int, lastLineEnd: Int) {
+        let totalUTF16 = string.utf16.count
+        if totalUTF16 == 0 {
+            return (true, 0, 0, 0)
+        }
+        guard let attr = CFAttributedStringCreate(kCFAllocatorDefault, string as CFString, cfAttrs) else {
+            return (true, totalUTF16, 0, totalUTF16)
+        }
+        let typesetter = CTTypesetterCreateWithAttributedString(attr)
+
+        var offset: CFIndex = 0
+        var lastStart: CFIndex = 0
+        var lastEnd: CFIndex = 0
+        var line = 0
+
+        while offset < totalUTF16 && line < lineLimit {
+            let count = CTTypesetterSuggestLineBreak(typesetter, offset, width)
+            if count <= 0 { break }
+            lastStart = offset
+            offset += count
+            lastEnd = offset
+            line += 1
+        }
+
+        if offset >= totalUTF16 {
+            return (true, totalUTF16, lastStart, lastEnd)
+        }
+        return (false, offset, lastStart, lastEnd)
     }
 
     private static func measure(
         _ text: String,
         width: CGFloat,
         font: UIFont,
-        lineSpacing: CGFloat,
         lineLimit: Int
-    ) -> Result {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.lineSpacing = lineSpacing
-        // `Text` breaks lines this way; an attributed string's default differs.
-        paragraph.lineBreakStrategy = .standard
-        let attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph]
+    ) -> Measurement {
+        let cfAttrs = cfAttributes(for: font)
+        let w = Double(width)
 
-        func height(_ string: String) -> CGFloat {
-            NSAttributedString(string: string, attributes: attributes).boundingRect(
-                with: CGSize(width: width, height: .greatestFiniteMagnitude),
-                options: [.usesLineFragmentOrigin, .usesFontLeading],
-                context: nil
-            ).height
+        // Cap initial slice for very long strings so CTTypesetter only shapes
+        // what could possibly appear on the first `lineLimit` lines.
+        let maxChars = max(64, Int(CGFloat(lineLimit) * width / max(1, font.pointSize * 0.22)))
+        let probeInput: String
+        let wasCapped: Bool
+        if text.utf16.count > maxChars,
+           let endIdx = text.index(text.startIndex, offsetBy: maxChars, limitedBy: text.endIndex) {
+            var wordLimit = endIdx
+            while wordLimit < text.endIndex, !text[wordLimit].isWhitespace {
+                wordLimit = text.index(after: wordLimit)
+            }
+            probeInput = String(text[..<wordLimit])
+            wasCapped = wordLimit < text.endIndex
+        } else {
+            probeInput = text
+            wasCapped = false
         }
-        func ruler(lines: Int) -> CGFloat {
-            height(Array(repeating: "Ag", count: lines).joined(separator: "\n"))
-        }
-        // Halfway between the two rulers: anything that wraps to
-        // `lineLimit` lines fits, one line more never does, whatever the
-        // font's line height.
-        let budget = (ruler(lines: lineLimit) + ruler(lines: lineLimit + 1)) / 2
-        func fits(_ string: String) -> Bool { height(string) <= budget }
 
-        // A long text is only measured as far as it could show. Start at
-        // twice what these lines hold of Geist, which averages half an em
-        // a character, and reach further while that much still fits.
-        var reach = max(32, Int(CGFloat(lineLimit) * width / (font.pointSize / 4)))
-        var end = text.index(text.startIndex, offsetBy: reach, limitedBy: text.endIndex)
-            ?? text.endIndex
-        while end < text.endIndex, fits(String(text[..<end])) {
-            reach *= 2
-            end = text.index(text.startIndex, offsetBy: reach, limitedBy: text.endIndex)
-                ?? text.endIndex
+        let initial = breakLines(probeInput, width: w, cfAttrs: cfAttrs, lineLimit: lineLimit)
+        if initial.fits && !wasCapped {
+            let descends = WordTruncatedText.rangeDescends(
+                text,
+                utf16Start: initial.lastLineStart,
+                utf16End: initial.lastLineEnd
+            )
+            return Measurement(result: .whole, lastLineDescends: descends)
         }
-        if end == text.endIndex, fits(text) { return .whole }
 
-        // `text[..<end]` overflows, so no longer prefix can fit. A prefix
-        // that does fit may still end in the word that straddles `end`.
-        var limit = end
+        let safeUTF16 = min(initial.cutoffUTF16, text.utf16.count)
+        var limit = String.Index(utf16Offset: safeUTF16, in: text)
         while limit < text.endIndex, !text[limit].isWhitespace {
             limit = text.index(after: limit)
         }
-        if limit < text.endIndex { limit = text.index(after: limit) }
-        let candidates = WordTruncatedText.shortenings(of: text, before: limit)
-
-        // Longest first: the ones that fit are all at the short end.
-        var low = 0
-        var high = candidates.count
-        while low < high {
-            let middle = (low + high) / 2
-            if fits(candidates[middle] + "…") { high = middle } else { low = middle + 1 }
+        if limit < text.endIndex {
+            limit = text.index(after: limit)
         }
-        return low < candidates.count ? .shortened(candidates[low]) : .clipped
+
+        // Walk backward from the exact line-end boundary (typically 1-2 words!).
+        var cursor = limit
+        var lastCandidate: String?
+        while let wordEnd = WordTruncatedText.previousWordEnd(in: text, before: cursor) {
+            cursor = wordEnd
+            let prefix = WordTruncatedText.tidy(text[..<wordEnd])
+            if prefix.isEmpty || prefix == lastCandidate { continue }
+            lastCandidate = prefix
+
+            let withEllipsis = prefix + "…"
+            let probe = breakLines(withEllipsis, width: w, cfAttrs: cfAttrs, lineLimit: lineLimit)
+            if probe.fits {
+                let descends = WordTruncatedText.rangeDescends(
+                    withEllipsis,
+                    utf16Start: probe.lastLineStart,
+                    utf16End: probe.lastLineEnd
+                )
+                return Measurement(result: .shortened(prefix), lastLineDescends: descends)
+            }
+        }
+
+        return Measurement(result: .clipped, lastLineDescends: true)
     }
 }

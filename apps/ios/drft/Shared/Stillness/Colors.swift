@@ -36,12 +36,18 @@ enum Stillness {
     static let controlFill = dynamic(light: 0xF5F3EE, dark: 0x373632)
     /// Placeholder text ("Write a thought…"): the web's --ph in the light;
     /// elsewhere the secondary label at 75%.
-    static let placeholder = Color(uiColor: UIColor { traits in
-        if traits.userInterfaceStyle != .dark, traits.accessibilityContrast != .high {
-            return color(0x8A857B, alpha: 1)
-        }
-        return UIColor(chromeLabel).resolvedColor(with: traits).withAlphaComponent(0.75)
-    })
+    static let placeholder: Color = {
+        let lightRegular = color(0x8A857B, alpha: 1)
+        let lightHigh = color(0x4B4B47, alpha: 0.75)
+        let darkRegular = color(0xBDB8AE, alpha: 0.75)
+        let darkHigh = color(0xCDCDC7, alpha: 0.75)
+        return Color(uiColor: UIColor { traits in
+            let isDark = traits.userInterfaceStyle == .dark
+            let isHigh = traits.accessibilityContrast == .high
+            if isDark { return isHigh ? darkHigh : darkRegular }
+            return isHigh ? lightHigh : lightRegular
+        })
+    }()
     static let now = dynamic(light: 0xC73E1D, dark: 0xCC4A24)
     /// Label color on a `now`-filled control: the page color, as on web.
     static let onNow = dynamic(light: 0xFFFAF5, dark: 0xFFFAF5)
@@ -83,12 +89,14 @@ enum Stillness {
     static let switchKnob = dynamic(light: 0xFBFAF7, dark: 0x23221F)
     /// The dark knob's ring: the secondary-label colour, so its outline reads
     /// at once on the pale "on" track; none in the light.
-    static let switchKnobRing = Color(uiColor: UIColor { traits in
-        guard traits.userInterfaceStyle == .dark else { return .clear }
-        return traits.accessibilityContrast == .high
-            ? color(0xCDCDC7, alpha: 1)
-            : color(0xBDB8AE, alpha: 1)
-    })
+    static let switchKnobRing: Color = {
+        let darkRegular = color(0xBDB8AE, alpha: 1)
+        let darkHigh = color(0xCDCDC7, alpha: 1)
+        return Color(uiColor: UIColor { traits in
+            guard traits.userInterfaceStyle == .dark else { return .clear }
+            return traits.accessibilityContrast == .high ? darkHigh : darkRegular
+        })
+    }()
     /// The knob's small drop shadow: ink in the light, black in the dark.
     static let switchKnobShadow = dynamic(light: 0x26241F, dark: 0x000000, alpha: 0.3)
     /// Soft elevation under raised surfaces (the web's --lift).
@@ -102,22 +110,26 @@ enum Stillness {
         darkHighContrast: 0x5E5D58
     )
     /// Its shadow: the light's soft lift, deeper in the dark so it reads.
-    static let floatLift = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? color(0x000000, alpha: 0.45)
-            : color(0x3A2C1C, alpha: 0.06)
-    })
+    static let floatLift: Color = {
+        let darkColor = color(0x000000, alpha: 0.45)
+        let lightColor = color(0x3A2C1C, alpha: 0.06)
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? darkColor : lightColor
+        })
+    }()
     /// The short shadow under a solid primary pill.
     static let shadow = dynamic(light: 0x3A2C1C, dark: 0x000000, alpha: 0.12)
     /// The lightest wash of the accent: today's returned thought at rest.
     /// In the dark a breath of warmth over the page, not a lifted surface.
     static let nowWash = dynamic(light: 0xF9F3EF, dark: 0x211A17)
     /// Its faint edge; in the dark it carries the shape the wash no longer does (the web's --back-edge).
-    static let nowWashEdge = Color(uiColor: UIColor { traits in
-        traits.userInterfaceStyle == .dark
-            ? UIColor(red: 0.8, green: 0.29, blue: 0.14, alpha: 0.22)
-            : UIColor(red: 0.78, green: 0.24, blue: 0.11, alpha: 0.18)
-    })
+    static let nowWashEdge: Color = {
+        let darkColor = UIColor(red: 0.8, green: 0.29, blue: 0.14, alpha: 0.22)
+        let lightColor = UIColor(red: 0.78, green: 0.24, blue: 0.11, alpha: 0.18)
+        return Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark ? darkColor : lightColor
+        })
+    }()
     /// Soft wash for whatever is "now" (Back today, chips, pressed rows).
     static let nowTint = dynamic(light: 0xF1E5DD, dark: 0x2F1E17)
     /// The stronger wash: badges, the open row.
@@ -134,13 +146,17 @@ enum Stillness {
         lightHighContrast: UInt32? = nil,
         darkHighContrast: UInt32? = nil
     ) -> Color {
-        Color(uiColor: UIColor { traits in
+        let lightColor = color(light, alpha: alpha)
+        let darkColor = color(dark, alpha: alpha)
+        let lightHC = lightHighContrast.map { color($0, alpha: 1) }
+        let darkHC = darkHighContrast.map { color($0, alpha: 1) }
+        return Color(uiColor: UIColor { traits in
             let isDark = traits.userInterfaceStyle == .dark
             if traits.accessibilityContrast == .high,
-               let contrast = isDark ? darkHighContrast : lightHighContrast {
-                return color(contrast, alpha: 1)
+               let contrast = isDark ? darkHC : lightHC {
+                return contrast
             }
-            return color(isDark ? dark : light, alpha: alpha)
+            return isDark ? darkColor : lightColor
         })
     }
 

@@ -6,15 +6,14 @@ public final class ClerkConvexAuthProvider: AuthProvider {
     public typealias T = String
 
     private var onIdToken: (@Sendable (String?) -> Void)?
-    private var tokenRefreshListenerTask: Task<Void, Never>?
-    private var sessionSyncTask: Task<Void, Never>?
+    private var authEventTask: Task<Void, Never>?
     private weak var client: ConvexClientWithAuth<String>?
 
     public init() {}
 
     public func bind(client: ConvexClientWithAuth<String>) {
         self.client = client
-        startSessionSync()
+        startAuthEventSync()
     }
 
     public func login(
@@ -35,8 +34,6 @@ public final class ClerkConvexAuthProvider: AuthProvider {
     // also throw, which would abort ConvexClientWithAuth.logout() before it
     // clears its auth bridge.
     public func logout() async throws {
-        tokenRefreshListenerTask?.cancel()
-        tokenRefreshListenerTask = nil
         onIdToken = nil
     }
 
@@ -48,9 +45,7 @@ public final class ClerkConvexAuthProvider: AuthProvider {
         onIdToken: @Sendable @escaping (String?) -> Void
     ) async throws -> String {
         self.onIdToken = onIdToken
-        let token = try await fetchToken()
-        setupTokenRefreshListener()
-        return token
+        return try await fetchToken()
     }
 
     private func fetchToken() async throws -> String {
@@ -66,41 +61,35 @@ public final class ClerkConvexAuthProvider: AuthProvider {
         return token
     }
 
-    private func setupTokenRefreshListener() {
-        tokenRefreshListenerTask?.cancel()
-        tokenRefreshListenerTask = Task { [weak self] in
+    // Single unified event loop handles both session changes and token
+    // refreshes (eliminating duplicate AsyncStream subscriptions), and only
+    // triggers initial loginFromCache once Clerk is loaded.
+    private func startAuthEventSync() {
+        authEventTask?.cancel()
+        authEventTask = Task { @MainActor [weak self] in
             guard let self else { return }
 
-            for await event in Clerk.shared.auth.events {
-                guard !Task.isCancelled else { break }
-                guard case .tokenRefreshed = event else { continue }
-
-                do {
-                    onIdToken?(try await fetchToken())
-                } catch ClerkConvexAuthError.noActiveSession {
-                    onIdToken?(nil)
-                } catch {
-                    // Transient failure (offline, Clerk hiccup): keep the
-                    // current token. Reporting nil tears down the Convex auth
-                    // bridge permanently — a later good token can no longer
-                    // reattach it; the client re-fetches on demand instead.
-                }
+            if Clerk.shared.isLoaded {
+                await syncSession(newSession: Clerk.shared.session)
             }
-        }
-    }
-
-    private func startSessionSync() {
-        sessionSyncTask?.cancel()
-        sessionSyncTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-
-            await syncSession(newSession: Clerk.shared.session)
             for await event in Clerk.shared.auth.events {
                 guard !Task.isCancelled else { break }
-                guard case .sessionChanged(let oldSession, let newSession) = event else {
+                switch event {
+                case .sessionChanged(let oldSession, let newSession):
+                    await syncSession(oldSession: oldSession, newSession: newSession)
+                case .tokenRefreshed:
+                    guard let onIdToken else { continue }
+                    do {
+                        onIdToken(try await fetchToken())
+                    } catch ClerkConvexAuthError.noActiveSession {
+                        onIdToken(nil)
+                    } catch {
+                        // Transient failure (offline, Clerk hiccup): keep the
+                        // current token so the Convex auth bridge stays alive.
+                    }
+                default:
                     continue
                 }
-                await syncSession(oldSession: oldSession, newSession: newSession)
             }
         }
     }

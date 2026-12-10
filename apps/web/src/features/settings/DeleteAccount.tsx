@@ -1,10 +1,10 @@
-import { CaretRight } from "@phosphor-icons/react";
 import { useClerk, useUser } from "@clerk/clerk-react";
 import { isClerkAPIResponseError } from "@clerk/clerk-react/errors";
 import { useAction } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import { useState } from "react";
 import { forgetDeletedAccount } from "../auth/rememberedSession";
+import { CaretRight } from "../ui/Icons";
 
 type Step = "idle" | "confirming" | "deleting" | "failed";
 

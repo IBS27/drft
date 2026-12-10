@@ -1,9 +1,8 @@
-import { BookmarkSimple } from "@phosphor-icons/react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useConvexAuth } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { HeldCardView, type CardState } from "../features/held/HeldCardView";
 import {
   groupTogether,
@@ -13,6 +12,8 @@ import {
 import { useHold } from "../features/held/useHold";
 import { useCachedQuery } from "../features/thoughts/useCachedQuery";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
+import { useToday } from "../features/thoughts/useToday";
+import { BookmarkSimple } from "../features/ui/Icons";
 import { PageHeader } from "../features/ui/PageHeader";
 import { Skeleton } from "../features/ui/Skeleton";
 
@@ -32,11 +33,7 @@ function readMode(): HeldMode {
 // (docs/held.html#layout): all of them at once, so you compare instead of
 // opening them one by one. The rail stays beside it, as on every page.
 function Held() {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+  const { dayStart: now } = useToday();
   const { isAuthenticated } = useConvexAuth();
   const cards = useCachedQuery(
     api.thoughts.held,
@@ -165,10 +162,11 @@ function Board({
     () => new Set<string>(focused?.links.map((link) => link.otherId) ?? []),
     [focused],
   );
+  const focusing = focused !== undefined && (linkCount.get(focused._id) ?? 0) > 0;
   const stateOf = (id: Id<"thoughts">): CardState => {
-    if (!focused || (linkCount.get(focused._id) ?? 0) === 0) return "rest";
+    if (!focusing) return "rest";
     if (id === focused._id) return "focus";
-    return related.has(id) ? "related" : "dim";
+    return related.has(id) ? "related" : "rest";
   };
 
   const render = (card: HeldCard) => (
@@ -184,10 +182,13 @@ function Board({
     />
   );
 
-  // One column, like Resting and Related: each card is as tall as its
-  // words, and nothing is left ragged beside it.
+  // CSS container attribute dims unrelated cards without passing a new prop
+  // (and re-rendering) all ~200 HeldCardViews on every hover.
   return (
-    <div className="flex w-full flex-col border-t border-line">
+    <div
+      data-held-focusing={focusing || undefined}
+      className="flex w-full flex-col border-t border-line"
+    >
       {mode === "recent" ? cards.map(render) : <Together cards={cards} render={render} />}
     </div>
   );

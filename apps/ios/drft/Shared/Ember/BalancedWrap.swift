@@ -9,16 +9,31 @@ import SwiftUI
 struct BalancedWrap: Layout {
     var minimumFraction: CGFloat = 2.0 / 3.0
 
-    func makeCache(subviews: Subviews) -> [CGFloat: CGFloat] { [:] }
+    struct Cache {
+        var intrinsicWidth: CGFloat = -1
+        var balancedByWidth: [Int: CGFloat] = [:]
+    }
 
-    func updateCache(_ cache: inout [CGFloat: CGFloat], subviews: Subviews) {
-        cache = [:]
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    func updateCache(_ cache: inout Cache, subviews: Subviews) {
+        // Only invalidate when the wrapped text's intrinsic single-line width
+        // actually changes (parent re-renders with identical text keep the cache!).
+        guard let text = subviews.first else {
+            cache = Cache()
+            return
+        }
+        let nextIntrinsic = text.sizeThatFits(.unspecified).width
+        if abs(nextIntrinsic - cache.intrinsicWidth) > 0.25 {
+            cache.intrinsicWidth = nextIntrinsic
+            cache.balancedByWidth.removeAll(keepingCapacity: true)
+        }
     }
 
     func sizeThatFits(
         proposal: ProposedViewSize,
         subviews: Subviews,
-        cache: inout [CGFloat: CGFloat]
+        cache: inout Cache
     ) -> CGSize {
         guard let text = subviews.first else { return .zero }
         guard let width = proposal.width, width.isFinite, width > 0 else {
@@ -26,8 +41,6 @@ struct BalancedWrap: Layout {
         }
         let balanced = balancedWidth(for: width, text: text, cache: &cache)
         let size = text.sizeThatFits(ProposedViewSize(width: balanced, height: proposal.height))
-        // Wrapped text still claims the full room, as a plain `Text` would,
-        // so re-proposing the reported width never narrows it further.
         return CGSize(width: balanced < width ? width : size.width, height: size.height)
     }
 
@@ -35,7 +48,7 @@ struct BalancedWrap: Layout {
         in bounds: CGRect,
         proposal: ProposedViewSize,
         subviews: Subviews,
-        cache: inout [CGFloat: CGFloat]
+        cache: inout Cache
     ) {
         guard let text = subviews.first else { return }
         let width = balancedWidth(for: bounds.width, text: text, cache: &cache)
@@ -48,7 +61,7 @@ struct BalancedWrap: Layout {
         in bounds: CGRect,
         proposal: ProposedViewSize,
         subviews: Subviews,
-        cache: inout [CGFloat: CGFloat]
+        cache: inout Cache
     ) -> CGFloat? {
         guard let text = subviews.first else { return nil }
         let width = balancedWidth(for: bounds.width, text: text, cache: &cache)
@@ -58,26 +71,30 @@ struct BalancedWrap: Layout {
     private func balancedWidth(
         for width: CGFloat,
         text: LayoutSubview,
-        cache: inout [CGFloat: CGFloat]
+        cache: inout Cache
     ) -> CGFloat {
         guard width.isFinite, width > 0 else { return width }
-        if let known = cache[width] { return known }
+        let key = Int((width * 2).rounded())
+        if let known = cache.balancedByWidth[key] { return known }
 
-        func height(at candidate: CGFloat) -> CGFloat {
-            text.sizeThatFits(ProposedViewSize(width: candidate, height: nil)).height
+        if cache.intrinsicWidth < 0 {
+            cache.intrinsicWidth = text.sizeThatFits(.unspecified).width
         }
 
         var result = width
         // One line: nothing to balance.
-        if text.sizeThatFits(.unspecified).width > width {
+        if cache.intrinsicWidth > width {
+            func height(at candidate: CGFloat) -> CGFloat {
+                text.sizeThatFits(ProposedViewSize(width: candidate, height: nil)).height
+            }
+
             let target = height(at: width)
             var low = (width * minimumFraction).rounded(.up)
             var high = width
             if height(at: low) <= target + 0.5 {
                 high = low
             } else {
-                // `low` adds a line, `high` doesn't: close in on the edge.
-                while high - low > 1 {
+                while high - low > 2 {
                     let middle = ((low + high) / 2).rounded()
                     if height(at: middle) <= target + 0.5 { high = middle } else { low = middle }
                 }
@@ -85,7 +102,7 @@ struct BalancedWrap: Layout {
             result = high
         }
 
-        cache[width] = result
+        cache.balancedByWidth[key] = result
         return result
     }
 }

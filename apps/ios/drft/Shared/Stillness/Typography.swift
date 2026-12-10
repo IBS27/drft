@@ -3,7 +3,7 @@ import UIKit
 
 /// Geist, bundled from Stillness/Fonts and registered via `UIAppFonts`.
 /// Referenced by PostScript name so each weight resolves to its own file.
-enum GeistWeight {
+enum GeistWeight: Hashable {
     case regular
     case medium
     case semibold
@@ -30,7 +30,7 @@ extension Font {
 /// A Geist face in both forms: `font` for SwiftUI, `uiFont(at:)` for the
 /// few places that measure text outside it. Both follow Dynamic Type to
 /// the same size.
-struct GeistFace {
+struct GeistFace: Hashable {
     let size: CGFloat
     var weight: GeistWeight = .regular
     let style: Font.TextStyle
@@ -39,7 +39,26 @@ struct GeistFace {
         .geist(size, weight, relativeTo: style)
     }
 
+    private struct FontCacheKey: Hashable {
+        let size: CGFloat
+        let weight: GeistWeight
+        let style: Font.TextStyle
+        let dynamicTypeSize: DynamicTypeSize
+    }
+
+    @MainActor private static var fontCache: [FontCacheKey: UIFont] = [:]
+
+    @MainActor
     func uiFont(at dynamicTypeSize: DynamicTypeSize) -> UIFont {
+        let key = FontCacheKey(
+            size: size,
+            weight: weight,
+            style: style,
+            dynamicTypeSize: dynamicTypeSize
+        )
+        if let cached = Self.fontCache[key] {
+            return cached
+        }
         let scaled = UIFontMetrics(forTextStyle: style.uiTextStyle).scaledValue(
             for: size,
             compatibleWith: UITraitCollection(
@@ -48,8 +67,10 @@ struct GeistFace {
         )
         // SwiftUI sets a scaled custom font at a whole number of points.
         let pointSize = scaled.rounded()
-        return UIFont(name: weight.postScriptName, size: pointSize)
+        let font = UIFont(name: weight.postScriptName, size: pointSize)
             ?? .systemFont(ofSize: pointSize)
+        Self.fontCache[key] = font
+        return font
     }
 }
 

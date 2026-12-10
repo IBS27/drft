@@ -1,4 +1,3 @@
-import { MagnifyingGlass } from "@phosphor-icons/react";
 import { useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   useEffect,
@@ -8,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 import { useThoughtPrewarm } from "../thoughts/useThoughtPrewarm";
+import { MagnifyingGlass } from "../ui/Icons";
 import { Kbd } from "../ui/Kbd";
 import { FindResults } from "./FindResults";
 import { OPEN_SEARCH_EVENT } from "./openSearch";

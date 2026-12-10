@@ -15,6 +15,9 @@ import { CAPTURE_LAG_MS, MIN_AGE_MS, eligibleAt } from "./selection";
 
 const CONNECTIONS_PER_DIRECTION_LIMIT = 50;
 const CONNECTIONS_PER_GRAPH_THOUGHT_LIMIT = 50;
+// Upper bound for the single-scan live-edge fast path (connections map & held).
+// Beyond this, queries fall back to per-thought indexed walks.
+const LIVE_CONNECTIONS_FAST_LIMIT = 4_000;
 const COLLECTION_LIMIT = 500;
 const PREVIEW_LIMIT = 160;
 const NOTES_LIMIT = 20_000;
@@ -64,8 +67,17 @@ const graphThoughtValidator = v.object({
 });
 
 function preview(text: string): string {
-  const line = text.split(/\r?\n/).find((part) => part.trim().length > 0);
-  return (line?.trim() ?? "").slice(0, PREVIEW_LIMIT);
+  let start = 0;
+  while (start < text.length) {
+    let end = text.indexOf("\n", start);
+    if (end === -1) end = text.length;
+    const lineEnd =
+      end > start && text.charCodeAt(end - 1) === 13 ? end - 1 : end;
+    const line = text.slice(start, lineEnd).trim();
+    if (line.length > 0) return line.slice(0, PREVIEW_LIMIT);
+    start = end + 1;
+  }
+  return "";
 }
 
 function collectionRow(thought: Doc<"thoughts">) {
@@ -108,21 +120,28 @@ export const capture = mutation({
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not signed in");
     const userId = identity.subject;
-    if (await isAccountDeleting(ctx, userId))
-      throw new Error("Account is being deleted");
     const trimmed = text.trim();
     if (!trimmed) throw new Error("Empty thought");
-    if (clientId !== undefined) {
-      if (clientId.length === 0 || clientId.length > CLIENT_ID_LIMIT)
-        throw new Error("Invalid clientId");
-      const kept = await ctx.db
-        .query("thoughts")
-        .withIndex("by_user_clientId", (q) =>
-          q.eq("userId", userId).eq("clientId", clientId),
-        )
-        .first();
-      if (kept) return kept._id;
+    if (
+      clientId !== undefined &&
+      (clientId.length === 0 || clientId.length > CLIENT_ID_LIMIT)
+    ) {
+      throw new Error("Invalid clientId");
     }
+    const [deleting, kept, aiAllowed] = await Promise.all([
+      isAccountDeleting(ctx, userId),
+      clientId !== undefined
+        ? ctx.db
+            .query("thoughts")
+            .withIndex("by_user_clientId", (q) =>
+              q.eq("userId", userId).eq("clientId", clientId),
+            )
+            .first()
+        : Promise.resolve(null),
+      allowsAiConnections(ctx, userId),
+    ]);
+    if (deleting) throw new Error("Account is being deleted");
+    if (kept) return kept._id;
     const now = Date.now();
     const createdAt =
       capturedAt !== undefined && Number.isFinite(capturedAt) && capturedAt > 0
@@ -139,7 +158,7 @@ export const capture = mutation({
     // come back; the return loop isn't expecting one (selection.ts).
     if (createdAt < now - CAPTURE_LAG_MS)
       await returnNoLaterThan(ctx, userId, createdAt + MIN_AGE_MS);
-    if (await allowsAiConnections(ctx, userId)) {
+    if (aiAllowed) {
       await ctx.scheduler.runAfter(0, internal.enrichment.enrich, { thoughtId });
     }
     return thoughtId;
@@ -158,20 +177,22 @@ export const collection = query({
   handler: async (ctx, { date }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return { thoughts: [], resurfacedId: null };
-    const open = await ctx.db
-      .query("thoughts")
-      .withIndex("by_user_status", (q) =>
-        q.eq("userId", identity.subject).eq("status", "open"),
-      )
-      .order("desc")
-      .take(COLLECTION_LIMIT);
+    const [open, today] = await Promise.all([
+      ctx.db
+        .query("thoughts")
+        .withIndex("by_user_status", (q) =>
+          q.eq("userId", identity.subject).eq("status", "open"),
+        )
+        .order("desc")
+        .take(COLLECTION_LIMIT),
+      ctx.db
+        .query("resurfacings")
+        .withIndex("by_user_date", (q) =>
+          q.eq("userId", identity.subject).eq("date", date),
+        )
+        .first(),
+    ]);
     const thoughts = open.map(collectionRow);
-    const today = await ctx.db
-      .query("resurfacings")
-      .withIndex("by_user_date", (q) =>
-        q.eq("userId", identity.subject).eq("date", date),
-      )
-      .first();
     // The rotation reaches for what has waited longest, so today's thought
     // is often older than this page's oldest row. It is the one thing on
     // this screen that must never be missing: fetch it by hand and carry
@@ -209,12 +230,65 @@ export const connectionGraph = query({
         isDone: true,
       };
     }
+    const edgesCarryOwner = await migrated(ctx, "connectionOwners");
+
+    // Fast path: once edges carry their owner, read all live edges for the
+    // user in a single indexed scan and fetch only the connected thoughts —
+    // skipping unconnected thoughts, N+1 per-thought connection queries, and
+    // multi-page sequential round-trips.
+    if (edgesCarryOwner && paginationOpts.cursor === null) {
+      const edges = await ctx.db
+        .query("connections")
+        .withIndex("by_user_dismissedAt", (q) =>
+          q.eq("userId", identity.subject).eq("dismissedAt", undefined),
+        )
+        .take(LIVE_CONNECTIONS_FAST_LIMIT);
+      if (edges.length < LIVE_CONNECTIONS_FAST_LIMIT) {
+        const outgoing = new Map<
+          Id<"thoughts">,
+          { _id: Id<"connections">; toId: Id<"thoughts"> }[]
+        >();
+        const connectedIds = new Set<Id<"thoughts">>();
+        for (const edge of edges) {
+          connectedIds.add(edge.fromId);
+          connectedIds.add(edge.toId);
+          let list = outgoing.get(edge.fromId);
+          if (!list) {
+            list = [];
+            outgoing.set(edge.fromId, list);
+          }
+          if (list.length < CONNECTIONS_PER_GRAPH_THOUGHT_LIMIT) {
+            list.push({ _id: edge._id, toId: edge.toId });
+          }
+        }
+        const fetched = await Promise.all(
+          [...connectedIds].map((id) => ctx.db.get(id)),
+        );
+        const page = [];
+        for (const thought of fetched) {
+          if (!thought || thought.userId !== identity.subject) continue;
+          page.push({
+            _id: thought._id,
+            text: thought.text,
+            createdAt: thought.createdAt,
+            status: thought.status,
+            connections: outgoing.get(thought._id) ?? [],
+          });
+        }
+        page.sort((a, b) => b.createdAt - a.createdAt);
+        return {
+          page,
+          continueCursor: "",
+          isDone: true,
+        };
+      }
+    }
+
     const result = await ctx.db
       .query("thoughts")
       .withIndex("by_user", (q) => q.eq("userId", identity.subject))
       .order("desc")
       .paginate(paginationOpts);
-    const edgesCarryOwner = await migrated(ctx, "connectionOwners");
 
     const page = await Promise.all(
       result.page.map(async (thought) => {
@@ -250,8 +324,13 @@ export const connectionGraph = query({
 });
 
 // The thought, its connections, and its return/rest state.
+// Pass `includeNotes: false` when notes are subscribed separately (web) or
+// unused (iOS), so notes autosaves never re-read all connected thoughts.
 export const view = query({
-  args: { thoughtId: v.id("thoughts") },
+  args: {
+    thoughtId: v.id("thoughts"),
+    includeNotes: v.optional(v.boolean()),
+  },
   returns: v.union(
     v.null(),
     v.object({
@@ -267,9 +346,12 @@ export const view = query({
       connections: v.array(connectionViewValidator),
     }),
   ),
-  handler: async (ctx, { thoughtId }) => {
+  handler: async (ctx, { thoughtId, includeNotes = true }) => {
     const thought = await ownedThought(ctx, thoughtId);
     if (!thought) return null;
+    const needsReturnLookup =
+      thought.lastReturnedAt === undefined &&
+      !(await migrated(ctx, "lastReturnedAt"));
     const [fromLinks, toLinks, lastReturn, note] = await Promise.all([
       ctx.db
         .query("connections")
@@ -283,34 +365,43 @@ export const view = query({
           q.eq("toId", thoughtId).eq("dismissedAt", undefined),
         )
         .take(CONNECTIONS_PER_DIRECTION_LIMIT),
-      ctx.db
-        .query("resurfacings")
-        .withIndex("by_thought", (q) => q.eq("thoughtId", thoughtId))
-        .order("desc")
-        .first(),
-      ctx.db
-        .query("notes")
-        .withIndex("by_thought", (q) => q.eq("thoughtId", thoughtId))
-        .first(),
+      needsReturnLookup
+        ? ctx.db
+            .query("resurfacings")
+            .withIndex("by_thought", (q) => q.eq("thoughtId", thoughtId))
+            .order("desc")
+            .first()
+        : Promise.resolve(null),
+      includeNotes
+        ? ctx.db
+            .query("notes")
+            .withIndex("by_thought", (q) => q.eq("thoughtId", thoughtId))
+            .first()
+        : Promise.resolve(null),
     ]);
     const links = [...fromLinks, ...toLinks].sort((a, b) => b.score - a.score);
-    const connections = (
-      await Promise.all(
-        links.map(async (c) => {
-          const otherId = c.fromId === thoughtId ? c.toId : c.fromId;
-          const other = await ctx.db.get(otherId);
-          return other && other.userId === thought.userId
-            ? {
-                _id: c._id,
-                otherId,
-                otherText: other.text,
-                otherCreatedAt: other.createdAt,
-                otherStatus: other.status,
-              }
-            : null;
-        }),
-      )
-    ).filter((c) => c !== null);
+    const otherIds = new Set<Id<"thoughts">>();
+    for (const c of links) {
+      otherIds.add(c.fromId === thoughtId ? c.toId : c.fromId);
+    }
+    const otherEntries = await Promise.all(
+      [...otherIds].map(async (id) => [id, await ctx.db.get(id)] as const),
+    );
+    const othersById = new Map(otherEntries);
+    const connections = [];
+    for (const c of links) {
+      const otherId = c.fromId === thoughtId ? c.toId : c.fromId;
+      const other = othersById.get(otherId);
+      if (other && other.userId === thought.userId) {
+        connections.push({
+          _id: c._id,
+          otherId,
+          otherText: other.text,
+          otherCreatedAt: other.createdAt,
+          otherStatus: other.status,
+        });
+      }
+    }
     return {
       _id: thought._id,
       text: thought.text,
@@ -319,10 +410,48 @@ export const view = query({
       restingNote: thought.restingNote,
       restedAt: thought.restedAt,
       heldAt: thought.heldAt,
-      lastReturnedAt: lastReturn?._creationTime ?? null,
+      lastReturnedAt: thought.lastReturnedAt ?? lastReturn?._creationTime ?? null,
       notes: note?.text ?? "",
       connections,
     };
+  },
+});
+
+// Notes on a single thought, isolated from `view` so autosaving never wakes
+// the thought's connections subscription.
+export const notes = query({
+  args: { thoughtId: v.id("thoughts") },
+  returns: v.string(),
+  handler: async (ctx, { thoughtId }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return "";
+    const [thought, note] = await Promise.all([
+      ctx.db.get(thoughtId),
+      ctx.db
+        .query("notes")
+        .withIndex("by_thought", (q) => q.eq("thoughtId", thoughtId))
+        .first(),
+    ]);
+    if (!thought || thought.userId !== identity.subject) return "";
+    return note?.text ?? "";
+  },
+});
+
+// Lightweight existence check for the desktop rail's collapsed "Resting
+// thoughts" toggle — avoids subscribing to up to 500 resting rows on boot.
+export const hasResting = query({
+  args: {},
+  returns: v.boolean(),
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) return false;
+    const first = await ctx.db
+      .query("thoughts")
+      .withIndex("by_user_status_restedAt", (q) =>
+        q.eq("userId", identity.subject).eq("status", "resting"),
+      )
+      .first();
+    return first !== null;
   },
 });
 
@@ -375,6 +504,7 @@ export const wake = mutation({
   handler: async (ctx, { thoughtId }) => {
     const thought = await ownedThought(ctx, thoughtId);
     if (!thought) throw new Error("Not found");
+    if (thought.status === "open") return;
     await ctx.db.patch(thoughtId, {
       status: "open",
       restedAt: undefined,
@@ -397,13 +527,16 @@ export const held = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
-    const rows = await ctx.db
-      .query("thoughts")
-      .withIndex("by_user_heldAt", (q) =>
-        q.eq("userId", identity.subject).gte("heldAt", 0),
-      )
-      .order("desc")
-      .take(HELD_LIMIT);
+    const [rows, edgesCarryOwner] = await Promise.all([
+      ctx.db
+        .query("thoughts")
+        .withIndex("by_user_heldAt", (q) =>
+          q.eq("userId", identity.subject).gte("heldAt", 0),
+        )
+        .order("desc")
+        .take(HELD_LIMIT),
+      migrated(ctx, "connectionOwners"),
+    ]);
     // Resting clears the hold, so every row should be open; the filter
     // only keeps a stray write from showing a set-down thought here.
     const thoughts = rows.flatMap((t) =>
@@ -411,48 +544,98 @@ export const held = query({
         ? [{ thought: t, heldAt: t.heldAt }]
         : [],
     );
-    const heldIds = new Set<string>(thoughts.map(({ thought }) => thought._id));
+    if (thoughts.length === 0) return [];
+    const heldIds = new Set<Id<"thoughts">>(
+      thoughts.map(({ thought }) => thought._id),
+    );
+    const bestByThought = new Map<
+      Id<"thoughts">,
+      Map<Id<"thoughts">, number>
+    >();
+    const recordEdge = (
+      fromId: Id<"thoughts">,
+      toId: Id<"thoughts">,
+      score: number,
+    ) => {
+      if (fromId === toId || !heldIds.has(fromId) || !heldIds.has(toId)) return;
+      let a = bestByThought.get(fromId);
+      if (!a) {
+        a = new Map();
+        bestByThought.set(fromId, a);
+      }
+      if (score > (a.get(toId) ?? 0)) a.set(toId, score);
+      let b = bestByThought.get(toId);
+      if (!b) {
+        b = new Map();
+        bestByThought.set(toId, b);
+      }
+      if (score > (b.get(fromId) ?? 0)) b.set(fromId, score);
+    };
 
-    return await Promise.all(
-      thoughts.map(async ({ thought, heldAt }) => {
-        const [fromLinks, toLinks, note] = await Promise.all([
+    // Every held↔held edge has both ends in `heldIds`. When edges carry their
+    // owner and there are many held thoughts, one indexed user scan replaces
+    // up to 200 per-thought connection queries; otherwise scanning `fromLinks`
+    // alone already finds both directions (halving queries vs from+to).
+    const allEdgesPromise =
+      edgesCarryOwner && thoughts.length > 8
+        ? ctx.db
+            .query("connections")
+            .withIndex("by_user_dismissedAt", (q) =>
+              q.eq("userId", identity.subject).eq("dismissedAt", undefined),
+            )
+            .take(LIVE_CONNECTIONS_FAST_LIMIT)
+        : Promise.resolve(null);
+
+    const [allEdges, notes] = await Promise.all([
+      allEdgesPromise,
+      Promise.all(
+        thoughts.map(({ thought }) =>
+          ctx.db
+            .query("notes")
+            .withIndex("by_thought", (q) => q.eq("thoughtId", thought._id))
+            .first(),
+        ),
+      ),
+    ]);
+
+    if (allEdges !== null && allEdges.length < LIVE_CONNECTIONS_FAST_LIMIT) {
+      for (const c of allEdges) {
+        recordEdge(c.fromId, c.toId, c.score);
+      }
+    } else {
+      const fromLists = await Promise.all(
+        thoughts.map(({ thought }) =>
           ctx.db
             .query("connections")
             .withIndex("by_from_and_dismissedAt", (q) =>
               q.eq("fromId", thought._id).eq("dismissedAt", undefined),
             )
             .take(CONNECTIONS_PER_DIRECTION_LIMIT),
-          ctx.db
-            .query("connections")
-            .withIndex("by_to_and_dismissedAt", (q) =>
-              q.eq("toId", thought._id).eq("dismissedAt", undefined),
-            )
-            .take(CONNECTIONS_PER_DIRECTION_LIMIT),
-          ctx.db
-            .query("notes")
-            .withIndex("by_thought", (q) => q.eq("thoughtId", thought._id))
-            .first(),
-        ]);
-        // Both directions, one entry per other held thought (its strongest).
-        const best = new Map<Id<"thoughts">, number>();
-        for (const c of [...fromLinks, ...toLinks]) {
-          const otherId = c.fromId === thought._id ? c.toId : c.fromId;
-          if (otherId === thought._id || !heldIds.has(otherId)) continue;
-          best.set(otherId, Math.max(best.get(otherId) ?? 0, c.score));
+        ),
+      );
+      for (const list of fromLists) {
+        for (const c of list) {
+          recordEdge(c.fromId, c.toId, c.score);
         }
-        const links = [...best]
-          .map(([otherId, score]) => ({ otherId, score }))
-          .sort((a, b) => b.score - a.score);
-        return {
-          _id: thought._id,
-          text: thought.text,
-          createdAt: thought.createdAt,
-          heldAt,
-          notes: (note?.text ?? "").slice(0, HELD_NOTES_EXCERPT_LIMIT),
-          links,
-        };
-      }),
-    );
+      }
+    }
+
+    return thoughts.map(({ thought, heldAt }, index) => {
+      const best = bestByThought.get(thought._id);
+      const links = best
+        ? [...best]
+            .map(([otherId, score]) => ({ otherId, score }))
+            .sort((a, b) => b.score - a.score)
+        : [];
+      return {
+        _id: thought._id,
+        text: thought.text,
+        createdAt: thought.createdAt,
+        heldAt,
+        notes: (notes[index]?.text ?? "").slice(0, HELD_NOTES_EXCERPT_LIMIT),
+        links,
+      };
+    });
   },
 });
 
@@ -493,13 +676,18 @@ export const letGo = mutation({
 export const setNotes = mutation({
   args: { thoughtId: v.id("thoughts"), text: v.string() },
   handler: async (ctx, { thoughtId, text }) => {
-    const thought = await ownedThought(ctx, thoughtId);
-    if (!thought) throw new Error("Not found");
     if (text.length > NOTES_LIMIT) throw new Error("Notes too long");
-    const existing = await ctx.db
-      .query("notes")
-      .withIndex("by_thought", (q) => q.eq("thoughtId", thoughtId))
-      .first();
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not found");
+    const [thought, existing] = await Promise.all([
+      ctx.db.get(thoughtId),
+      ctx.db
+        .query("notes")
+        .withIndex("by_thought", (q) => q.eq("thoughtId", thoughtId))
+        .first(),
+    ]);
+    if (!thought || thought.userId !== identity.subject)
+      throw new Error("Not found");
     if (text.trim() === "") {
       if (existing) await ctx.db.delete(existing._id);
       return;
@@ -518,10 +706,18 @@ export const setNotes = mutation({
 export const dismissConnection = mutation({
   args: { connectionId: v.id("connections") },
   handler: async (ctx, { connectionId }) => {
-    const connection = await ctx.db.get(connectionId);
+    const [identity, connection] = await Promise.all([
+      ctx.auth.getUserIdentity(),
+      ctx.db.get(connectionId),
+    ]);
     if (!connection) return;
-    const from = await ownedThought(ctx, connection.fromId);
-    if (!from) throw new Error("Not found");
+    if (!identity) throw new Error("Not found");
+    const owned =
+      connection.userId !== undefined
+        ? connection.userId === identity.subject
+        : (await ctx.db.get(connection.fromId))?.userId === identity.subject;
+    if (!owned) throw new Error("Not found");
+    if (connection.dismissedAt !== undefined) return;
     await ctx.db.patch(connectionId, { dismissedAt: Date.now() });
   },
 });
@@ -532,10 +728,18 @@ export const dismissConnection = mutation({
 export const undismissConnection = mutation({
   args: { connectionId: v.id("connections") },
   handler: async (ctx, { connectionId }) => {
-    const connection = await ctx.db.get(connectionId);
+    const [identity, connection] = await Promise.all([
+      ctx.auth.getUserIdentity(),
+      ctx.db.get(connectionId),
+    ]);
     if (!connection) return;
-    const from = await ownedThought(ctx, connection.fromId);
-    if (!from) throw new Error("Not found");
+    if (!identity) throw new Error("Not found");
+    const owned =
+      connection.userId !== undefined
+        ? connection.userId === identity.subject
+        : (await ctx.db.get(connection.fromId))?.userId === identity.subject;
+    if (!owned) throw new Error("Not found");
+    if (connection.dismissedAt === undefined) return;
     await ctx.db.patch(connectionId, { dismissedAt: undefined });
   },
 });

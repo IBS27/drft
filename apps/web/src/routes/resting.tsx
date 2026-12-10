@@ -1,11 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Sun } from "@phosphor-icons/react";
 import { useConvexAuth, useMutation } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
-import { useState } from "react";
 import { ageLabel } from "../features/thoughts/format";
 import { useCachedQuery } from "../features/thoughts/useCachedQuery";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
+import { useToday } from "../features/thoughts/useToday";
+import { Sun } from "../features/ui/Icons";
 import { PageHeader } from "../features/ui/PageHeader";
 import { SkeletonRows } from "../features/ui/Skeleton";
 
@@ -20,7 +20,7 @@ function Resting() {
     isAuthenticated ? {} : "skip",
     "resting",
   );
-  const [now] = useState(() => Date.now());
+  const { dayStart: now } = useToday();
   const prewarm = useThoughtPrewarm();
   // Waking from the list leaves it at once; Convex confirms behind it.
   const wake = useMutation(api.thoughts.wake).withOptimisticUpdate(
@@ -52,7 +52,7 @@ function Resting() {
           {rows.map((t, i) => (
             <div
               key={t._id}
-              className={`-mx-2.5 flex items-center gap-2 rounded-card pr-2.5 transition-colors hover:bg-tint ${i > 0 ? "divided" : ""}`}
+              className={`cv-row -mx-2.5 flex items-center gap-2 rounded-card pr-2.5 transition-colors hover:bg-tint ${i > 0 ? "divided" : ""}`}
             >
               <Link
                 to="/thought/$thoughtId"
@@ -62,7 +62,7 @@ function Resting() {
                 onFocus={() => prewarm(t._id)}
                 className="block min-w-0 flex-1 rounded-card py-3.5 pl-2.5"
               >
-                <span className="line-clamp-2 text-[16px] leading-[1.4] text-balance text-ink">
+                <span className="line-clamp-2 text-[16px] leading-[1.4] text-ink">
                   {t.preview}
                 </span>
                 <span className="mt-1 flex items-center gap-1.5 text-[13px] text-pl">

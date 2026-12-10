@@ -1,7 +1,9 @@
-import { useQuery } from "convex/react";
+import { useConvexAuth, useQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { useEffect, useMemo, useState, type KeyboardEvent } from "react";
+import { readMemoryCached, useCacheOwner } from "../thoughts/useCachedQuery";
+import type { Collection } from "../thoughts/useCollection";
 
 export type Hit = {
   _id: Id<"thoughts">;
@@ -10,46 +12,52 @@ export type Hit = {
   createdAt: number;
 };
 
-// The steering input keeps focus, so it points at the active row by
-// id: FindResults gives each option this name under the caller's
-// listbox id, and the input's aria-activedescendant repeats it.
+const SEARCH_DEBOUNCE_MS = 80;
+const LOCAL_HIT_LIMIT = 12;
+
 export function hitOptionId(listboxId: string, index: number) {
   return `${listboxId}-${index}`;
 }
 
-// A cheap local approximation of the index's word/prefix matching, for
-// narrowing already-fetched hits while the authoritative answer is on
-// the wire: every typed word must appear somewhere in the hit.
-function localMatch(text: string, query: string) {
-  const t = text.toLowerCase();
-  return query
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => t.includes(word));
+function parseWords(query: string): string[] {
+  return query.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
-// The find contract, shared by both surfaces (the rail and the narrow
-// sheet): every keystroke re-subscribes the reactive query, and while
-// the new answer is in flight the previous one — tagged with the query
-// it answered — is narrowed locally, so the list tightens at typing
-// speed and the round trip only refines it. An interim list that
-// narrows to nothing renders as null (blank), never as "nothing found":
-// that verdict belongs to the server.
+function localMatch(text: string, words: string[]): boolean {
+  const lower = text.toLowerCase();
+  for (let i = 0; i < words.length; i += 1) {
+    if (!lower.includes(words[i])) return false;
+  }
+  return true;
+}
+
+// Instant local-first search: filters already-loaded in-memory collection
+// previews at 0ms on the very first keystroke while debouncing (80ms) the
+// authoritative full-text Convex search query (which covers full bodies and
+// thoughts beyond the cached window). An empty local match renders as null
+// (never "Nothing found" — that verdict belongs to the server).
 export function useThoughtSearch(query: string) {
   const trimmed = query.trim();
+  const { isAuthenticated } = useConvexAuth();
+  const { readAs } = useCacheOwner();
+  const [debounced, setDebounced] = useState(trimmed);
+
+  useEffect(() => {
+    if (!trimmed) {
+      setDebounced("");
+      return;
+    }
+    const id = window.setTimeout(() => setDebounced(trimmed), SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(id);
+  }, [trimmed]);
+
   const result = useQuery(
     api.search.thoughts,
-    trimmed ? { query: trimmed } : "skip",
+    isAuthenticated && debounced ? { query: debounced } : "skip",
   );
-  const [held, setHeld] = useState<{ query: string; hits: Hit[] } | null>(
-    null,
-  );
+  const [held, setHeld] = useState<{ query: string; hits: Hit[] } | null>(null);
   const [active, setActive] = useState(0);
 
-  // The highlight restarts only when the *query* changes; a reactive
-  // push for the same query (a capture landing from another device)
-  // must not yank it off the row the arrows chose — just keep it in
-  // range if the list shrank.
   useEffect(() => {
     setActive(0);
   }, [trimmed]);
@@ -57,23 +65,44 @@ export function useThoughtSearch(query: string) {
   useEffect(() => {
     if (!trimmed) {
       setHeld(null);
-    } else if (result !== undefined) {
+    } else if (debounced === trimmed && result !== undefined) {
       setHeld({ query: trimmed, hits: result });
       setActive((i) => Math.max(0, Math.min(i, result.length - 1)));
     }
-  }, [trimmed, result]);
+  }, [trimmed, debounced, result]);
 
   const hits = useMemo(() => {
-    if (!trimmed || !held) return null;
-    if (held.query === trimmed) return held.hits;
-    const interim = held.hits.filter((h) => localMatch(h.text, trimmed));
-    return interim.length > 0 ? interim : null;
-  }, [held, trimmed]);
+    if (!trimmed) return null;
+    if (held?.query === trimmed) return held.hits;
+    const words = parseWords(trimmed);
+    // 1. Narrow previous server hits if available
+    if (held) {
+      const narrowed = held.hits.filter((h) => localMatch(h.text, words));
+      if (narrowed.length > 0) return narrowed;
+    }
+    // 2. Instant 0ms local matches from already-loaded in-memory collection
+    if (readAs) {
+      const kept = readMemoryCached<{ answer: Collection }>(readAs, "collection");
+      const rows = kept?.answer.thoughts;
+      if (rows) {
+        const local: Hit[] = [];
+        for (let i = 0; i < rows.length && local.length < LOCAL_HIT_LIMIT; i += 1) {
+          const row = rows[i];
+          if (localMatch(row.preview, words)) {
+            local.push({
+              _id: row._id,
+              text: row.preview,
+              status: "open",
+              createdAt: row.createdAt,
+            });
+          }
+        }
+        if (local.length > 0) return local;
+      }
+    }
+    return null;
+  }, [held, readAs, trimmed]);
 
-  // Both surfaces steer the hits identically, so the input's list keys
-  // live here too: arrows clamp inside the list (staying at 0 while it
-  // is empty) and Enter hands the active hit to the caller. An Enter
-  // that commits IME composition isn't a choice.
   const onResultsKey = (e: KeyboardEvent, go: (hit: Hit) => void) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       e.preventDefault();

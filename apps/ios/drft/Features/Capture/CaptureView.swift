@@ -4,11 +4,13 @@ struct CaptureView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.scenePhase) private var scenePhase
-    @ObservedObject private var authService: AuthService
-    @ObservedObject private var convexService: ConvexService
-    @StateObject private var model: CaptureModel
+    private let authService: AuthService
+    private let convexService: ConvexService
+    @State private var model: CaptureModel
     @State private var settingsArePresented = false
     @State private var listeningPulse = false
+    @State private var dayLabel = ShelfFormatting.captureDay()
+    @State private var focusTask: Task<Void, Never>?
     @FocusState private var inputIsFocused: Bool
     private let focusRequest: Int
     private let isPresented: Bool
@@ -33,8 +35,8 @@ struct CaptureView: View {
         self.onShelfDragChanged = onShelfDragChanged
         self.onRevealShelf = onRevealShelf
         self.onIdleChanged = onIdleChanged
-        _model = StateObject(
-            wrappedValue: CaptureModel(
+        _model = State(
+            initialValue: CaptureModel(
                 captureQueue: captureQueue,
                 ownerIDProvider: { [weak authService] in
                     authService?.captureOwnerID
@@ -44,6 +46,8 @@ struct CaptureView: View {
     }
 
     var body: some View {
+        @Bindable var model = model
+
         ZStack {
             Stillness.page.ignoresSafeArea()
 
@@ -55,11 +59,11 @@ struct CaptureView: View {
 
                 VStack(alignment: .leading, spacing: 22) {
                     // The day only: the status bar already shows the time.
-                    TimelineView(.periodic(from: .now, by: 60)) { context in
-                        Text("\(context.date.formatted(.dateTime.weekday(.wide))) \(context.date.formatted(.dateTime.day())) \(context.date.formatted(.dateTime.month(.wide)))")
-                            .font(StillnessType.meta)
-                            .foregroundStyle(Stillness.chromeLabel)
-                    }
+                    // Updated on midnight rollover, foreground return, and TZ change
+                    // instead of a 60-second TimelineView timer.
+                    Text(dayLabel)
+                        .font(StillnessType.meta)
+                        .foregroundStyle(Stillness.chromeLabel)
 
                     TextField(
                         "",
@@ -123,32 +127,43 @@ struct CaptureView: View {
             phase == .fadingCapture
         }
         .simultaneousGesture(shelfDragGesture)
-        .task(id: focusRequest) {
-            inputIsFocused = false
+        .task {
+            while !Task.isCancelled {
+                let nextDay = ShelfFormatting.startOfNextDay(after: .now)
+                let delay = max(1, nextDay.timeIntervalSinceNow)
+                do {
+                    try await Task.sleep(for: .seconds(delay))
+                } catch {
+                    return
+                }
+                refreshDayLabel()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in
+            ShelfFormatting.invalidateEnvironmentCache()
+            refreshDayLabel()
+        }
+        .onChange(of: focusRequest) { _, _ in
             if settingsArePresented {
                 settingsArePresented = false
                 return
             }
-            guard isPresented else { return }
-            await Task.yield()
-            inputIsFocused = true
+            requestFocus(forceReset: true)
         }
         .onChange(of: isPresented, initial: true) { _, isPresented in
             guard isPresented else {
-                inputIsFocused = false
+                focusTask?.cancel()
+                if inputIsFocused { inputIsFocused = false }
                 model.stopDictation()
                 return
             }
-            Task { @MainActor in
-                await Task.yield()
-                inputIsFocused = true
-            }
+            requestFocus(forceReset: false)
         }
         .onChange(of: model.isIdle, initial: true) { _, isIdle in
             onIdleChanged(isIdle)
         }
         .onChange(of: model.focusRequest) {
-            inputIsFocused = true
+            requestFocus(forceReset: false)
         }
         .onChange(of: model.isListening, initial: true) { _, isListening in
             updateListeningPulse(isListening: isListening)
@@ -157,26 +172,21 @@ struct CaptureView: View {
             updateListeningPulse(isListening: model.isListening)
         }
         .onDisappear {
+            focusTask?.cancel()
             model.stopDictation()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
+                refreshDayLabel()
                 guard isPresented else { return }
-                inputIsFocused = false
-                Task { @MainActor in
-                    await Task.yield()
-                    inputIsFocused = true
-                }
+                requestFocus(forceReset: false)
             } else {
+                focusTask?.cancel()
                 model.stopDictation()
             }
         }
         .sheet(isPresented: $settingsArePresented, onDismiss: {
-            inputIsFocused = false
-            Task { @MainActor in
-                await Task.yield()
-                inputIsFocused = true
-            }
+            requestFocus(forceReset: true)
         }) {
             SettingsView(
                 authService: authService,
@@ -184,6 +194,31 @@ struct CaptureView: View {
             )
                 .presentationBackground(Stillness.page)
                 .presentationDragIndicator(.visible)
+        }
+    }
+
+    private func refreshDayLabel() {
+        let updated = ShelfFormatting.captureDay()
+        if dayLabel != updated {
+            dayLabel = updated
+        }
+    }
+
+    /// Coalesces focus requests so launch, presentation, and scene activation
+    /// don't bounce the keyboard off and back on.
+    private func requestFocus(forceReset: Bool) {
+        guard isPresented, !settingsArePresented else { return }
+        if inputIsFocused && !forceReset { return }
+        focusTask?.cancel()
+        if forceReset && inputIsFocused {
+            inputIsFocused = false
+        }
+        focusTask = Task { @MainActor in
+            await Task.yield()
+            guard !Task.isCancelled, isPresented, !settingsArePresented else { return }
+            if !inputIsFocused {
+                inputIsFocused = true
+            }
         }
     }
 

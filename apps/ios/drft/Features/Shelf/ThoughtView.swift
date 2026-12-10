@@ -1,12 +1,14 @@
 import Combine
+import Observation
 import SwiftUI
 
 @MainActor
-private final class ThoughtModel: ObservableObject {
-    @Published private(set) var thought: ConvexService.Thought?
+@Observable
+private final class ThoughtModel {
+    private(set) var thought: ConvexService.Thought?
 
-    private var thoughtSubscription: AnyCancellable?
-    private var subscribedThoughtID: String?
+    @ObservationIgnored private var thoughtSubscription: AnyCancellable?
+    @ObservationIgnored private var subscribedThoughtID: String?
 
     func subscribe(thoughtID: String, convexService: ConvexService) {
         guard thoughtID != subscribedThoughtID else { return }
@@ -19,8 +21,10 @@ private final class ThoughtModel: ObservableObject {
             .sink(
                 receiveCompletion: { _ in },
                 receiveValue: { [weak self, weak convexService] thought in
-                    guard self?.subscribedThoughtID == thoughtID else { return }
-                    self?.thought = thought
+                    guard let self, subscribedThoughtID == thoughtID else { return }
+                    if self.thought != thought {
+                        self.thought = thought
+                    }
                     if let thought {
                         convexService?.cacheThought(thought)
                     }
@@ -41,8 +45,9 @@ private struct RestoredConnection {
 }
 
 struct ThoughtView: View {
-    @ObservedObject private var convexService: ConvexService
-    @StateObject private var model = ThoughtModel()
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    private let convexService: ConvexService
+    @State private var model = ThoughtModel()
     @State private var isEnteringClosingLine = false
     @State private var closingLine = ""
     @State private var isSendingToRest = false
@@ -136,9 +141,10 @@ struct ThoughtView: View {
         // Once the subscription itself carries the restored connection the
         // optimistic overlay has done its job — dropping it here keeps a
         // later dismissal from another device from being papered over.
-        .onChange(of: model.thought?.connections.map(\._id)) { _, ids in
+        .onChange(of: model.thought?.connections) { _, connections in
             guard let restored = restoredConnection,
-                  ids?.contains(restored.connection._id) == true else { return }
+                  connections?.contains(where: { $0._id == restored.connection._id }) == true
+            else { return }
             restoredConnection = nil
         }
     }
@@ -161,14 +167,15 @@ struct ThoughtView: View {
             // phone layout.
             // Longer thoughts step down a size, so a paragraph reads as
             // writing rather than a headline.
+            let textCount = thought.text.count
             Text(thought.text)
-                .font(thought.text.count > 240
+                .font(textCount > 240
                     ? .geist(19, relativeTo: .body)
-                    : thought.text.count > 90
+                    : textCount > 90
                         ? .geist(23, relativeTo: .title3)
                         : StillnessType.readingThought)
-                .tracking(thought.text.count > 90 ? -0.2 : StillnessType.readingThoughtTracking)
-                .lineSpacing(thought.text.count > 240 ? 6 : StillnessType.readingThoughtLineSpacing)
+                .tracking(textCount > 90 ? -0.2 : StillnessType.readingThoughtTracking)
+                .lineSpacing(textCount > 240 ? 6 : StillnessType.readingThoughtLineSpacing)
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(Stillness.ink)
                 .textSelection(.enabled)
@@ -310,13 +317,17 @@ struct ThoughtView: View {
                 .foregroundStyle(Stillness.chromeText)
                 .accessibilityAddTraits(.isHeader)
 
-            VStack(alignment: .leading, spacing: 0) {
+            let relatedTextWidth: CGFloat? = (!dynamicTypeSize.isAccessibilitySize && width > 0)
+                ? max(0, width - 96 - 12 - 2)
+                : nil
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(connections.enumerated()), id: \.element._id) { index, connection in
                     Hairline(thickness: Hairline.separatorThickness)
 
                     RelatedThoughtRow(
                         connection: connection,
                         width: width,
+                        textWidth: relatedTextWidth,
                         metadata: connection.otherStatus == .resting
                             ? nil
                             : ShelfFormatting.ageLabel(
@@ -561,6 +572,7 @@ private struct RelatedThoughtRow: View {
 
     let connection: ConvexService.Connection
     let width: CGFloat
+    let textWidth: CGFloat?
     /// The capture age, or nil when the related thought is set down.
     let metadata: String?
     let onPrefetch: () -> Void
@@ -576,7 +588,8 @@ private struct RelatedThoughtRow: View {
             WordTruncatedText(
                 text: connection.otherText,
                 face: StillnessType.bodyFace,
-                lineSpacing: StillnessType.bodyLineSpacing
+                lineSpacing: StillnessType.bodyLineSpacing,
+                measuredWidth: textWidth
             )
             .foregroundStyle(Stillness.ink)
 
@@ -693,13 +706,9 @@ private struct RelatedThoughtRow: View {
 
 // How long a thought has been held, in the web's words: "today",
 // "3 days", "2 weeks".
+@MainActor
 private func heldAge(_ heldAt: Double, now: Date = .now) -> String {
-    let calendar = Calendar.current
-    let days = calendar.dateComponents(
-        [.day],
-        from: calendar.startOfDay(for: Date(timeIntervalSince1970: heldAt / 1000)),
-        to: calendar.startOfDay(for: now)
-    ).day ?? 0
+    let days = ShelfFormatting.calendarDays(from: heldAt, to: now)
     func unit(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
     if days <= 0 { return "today" }
     if days < 7 { return unit(days, "day") }

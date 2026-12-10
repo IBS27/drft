@@ -1,7 +1,7 @@
 import { api } from "@drft/backend/convex/_generated/api";
-import { Graph } from "@phosphor-icons/react";
 import { useMutation } from "convex/react";
 import { useState } from "react";
+import { Graph } from "../ui/Icons";
 
 // Asked once, before any thought text leaves for OpenAI (App Store
 // 5.1.2(i)). Until a choice lands nothing is sent — see

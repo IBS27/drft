@@ -26,8 +26,16 @@ function applyHold(
     });
   }
 
-  const view = store.getQuery(api.thoughts.view, { thoughtId });
-  if (view) store.setQuery(api.thoughts.view, { thoughtId }, { ...view, heldAt });
+  const viewArgs = { thoughtId, includeNotes: false };
+  const view =
+    store.getQuery(api.thoughts.view, viewArgs) ??
+    store.getQuery(api.thoughts.view, { thoughtId });
+  if (store.getQuery(api.thoughts.view, viewArgs)) {
+    store.setQuery(api.thoughts.view, viewArgs, { ...view!, heldAt });
+  }
+  if (store.getQuery(api.thoughts.view, { thoughtId })) {
+    store.setQuery(api.thoughts.view, { thoughtId }, { ...view!, heldAt });
+  }
 
   const cards = store.getQuery(api.thoughts.held, {});
   if (!cards) return;
@@ -39,6 +47,8 @@ function applyHold(
       links: card.links.filter((link) => link.otherId !== thoughtId),
     }));
   if (heldAt !== undefined) {
+    const notesText =
+      store.getQuery(api.thoughts.notes, { thoughtId }) ?? view?.notes ?? "";
     // Its links to the rest of the table arrive with the server's answer.
     const card =
       existing ??
@@ -47,7 +57,7 @@ function applyHold(
         text: view.text,
         createdAt: view.createdAt,
         heldAt,
-        notes: view.notes.slice(0, NOTES_EXCERPT_LIMIT),
+        notes: notesText.slice(0, NOTES_EXCERPT_LIMIT),
         links: [],
       });
     if (card)

@@ -1,22 +1,57 @@
 import { useAuth } from "@clerk/clerk-react";
-import { Check } from "@phosphor-icons/react";
 import { useMutation } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { readSeenUser } from "../auth/seenUser";
 import { useSession } from "../auth/useSession";
+import { Check } from "../ui/Icons";
+import { captureDayLabel, clockTime, localDate, previewOf, refreshFormatters } from "./format";
 import { drain, queue } from "./pendingCaptures";
-import { localDate, previewOf } from "./format";
 
 // Desktop autofocus invites typing; on touch the same attribute pops the
 // keyboard over the collection on every visit.
 const coarsePointer = window.matchMedia("(pointer: coarse)").matches;
 
+// Isolated live clock: ticks on minute boundaries with cached Intl formatters,
+// so keystrokes in CaptureField never construct Intl objects or re-format dates.
+const CaptureClock = memo(function CaptureClock() {
+  const [label, setLabel] = useState(() => {
+    const t = Date.now();
+    return `${captureDayLabel(t)} · ${clockTime(t)}`;
+  });
+
+  useEffect(() => {
+    let timeoutId: number | undefined;
+    const update = () => {
+      refreshFormatters();
+      const t = Date.now();
+      setLabel(`${captureDayLabel(t)} · ${clockTime(t)}`);
+      const msIntoMinute = t % 60_000;
+      timeoutId = window.setTimeout(update, 60_000 - msIntoMinute + 50);
+    };
+    const msIntoMinute = Date.now() % 60_000;
+    timeoutId = window.setTimeout(update, 60_000 - msIntoMinute + 50);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        window.clearTimeout(timeoutId);
+        update();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearTimeout(timeoutId);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, []);
+
+  return <span className="text-[14px] text-pl tabular-nums">{label}</span>;
+});
+
 // The web capture input obeys the same rules as iOS: one field, keep,
 // no questions asked. Verbatim in; Keep is a vermilion button you can see
 // from across the room, and a brief "Kept" acknowledges.
-export function CaptureField({ now }: { now: number }) {
+export const CaptureField = memo(function CaptureField() {
   // Only a connection that is carrying the session takes a thought; any
   // other moment — a handshake, a token being refreshed — it goes on the
   // queue, which a closed tab cannot lose.
@@ -26,11 +61,11 @@ export function CaptureField({ now }: { now: number }) {
     readyRef.current = ready;
   }, [ready]);
   const { userId } = useAuth();
-  // Who a queued thought belongs to: the signed-in user once Clerk has
-  // one, else whoever this browser last belonged to — the only person the
-  // fast-open shell (and so this field) opens for. A ref, so callbacks
-  // that outlive their render read the current answer.
-  const ownerRef = useRef<string | null>(userId ?? readSeenUser());
+  // Lazy ref initialization avoids calling localStorage.getItem on every render.
+  const ownerRef = useRef<string | null | undefined>(undefined);
+  if (ownerRef.current === undefined) {
+    ownerRef.current = userId ?? readSeenUser();
+  }
   useEffect(() => {
     if (userId) ownerRef.current = userId;
   }, [userId]);
@@ -38,6 +73,7 @@ export function CaptureField({ now }: { now: number }) {
     (localStore, args) => {
       // The kept thought appears in the collection the instant the dot
       // does, not a round-trip later. Convex swaps in the real row.
+      const now = Date.now();
       const date = localDate(now);
       const current = localStore.getQuery(api.thoughts.collection, { date });
       if (!current) return;
@@ -47,7 +83,7 @@ export function CaptureField({ now }: { now: number }) {
           {
             _id: crypto.randomUUID() as Id<"thoughts">,
             preview: previewOf(args.text),
-            createdAt: Date.now(),
+            createdAt: now,
             heldAt: undefined,
           },
           ...current.thoughts,
@@ -58,33 +94,24 @@ export function CaptureField({ now }: { now: number }) {
   const [text, setText] = useState("");
   const [kept, setKept] = useState(false);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const prevTextLenRef = useRef(0);
+  const keptTimerRef = useRef<number | undefined>(undefined);
 
   const captureRef = useRef(capture);
-  useEffect(() => {
-    captureRef.current = capture;
-  });
+  captureRef.current = capture;
 
-  // What the field holds right now, readable from a callback that resolves
-  // long after the render it was made in.
   const textRef = useRef(text);
-  useEffect(() => {
-    textRef.current = text;
-  }, [text]);
+  textRef.current = text;
 
   const mountedRef = useRef(false);
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      window.clearTimeout(keptTimerRef.current);
     };
   }, []);
 
-  // A failed send must never eat what you have started typing since — and
-  // must never quietly drop its own words either. Back into the field if
-  // it is free (claimed synchronously, so two failures can't both take
-  // it); otherwise back onto the queue, which outlives this screen. The
-  // queue too when the field is gone, or when the send failed for want of
-  // a session: those words go again by themselves once there is one.
   const recover = useCallback((trimmed: string, owner: string | null) => {
     if (!mountedRef.current || !readyRef.current || textRef.current !== "") {
       queue(trimmed, owner);
@@ -96,10 +123,7 @@ export function CaptureField({ now }: { now: number }) {
 
   const send = useCallback(
     (trimmed: string) => {
-      // Whose words these are is settled now, not whenever a failure lands.
-      const owner = ownerRef.current;
-      // Fire and forget: Convex queues the mutation if offline. Capture
-      // must never fail visibly.
+      const owner = ownerRef.current ?? null;
       void captureRef
         .current({ text: trimmed })
         .catch(() => recover(trimmed, owner));
@@ -107,20 +131,30 @@ export function CaptureField({ now }: { now: number }) {
     [recover],
   );
 
-  // The session has landed (or was already here, and something is waiting
-  // from a previous visit): everything this user kept in the meantime
-  // goes now.
   useEffect(() => {
     if (!ready || !userId) return;
     for (const trimmed of drain(userId)) send(trimmed);
   }, [ready, userId, send]);
 
-  // The field grows with the thought, and shrinks back when it leaves.
+  // Grow/shrink height with content, skipping forced reflow when typing
+  // forward on an existing height that hasn't overflowed yet.
   useLayoutEffect(() => {
     const el = areaRef.current;
     if (!el) return;
+    const prevLen = prevTextLenRef.current;
+    prevTextLenRef.current = text.length;
+    if (!text) {
+      el.style.height = "";
+      return;
+    }
+    if (text.length > prevLen && el.style.height) {
+      if (el.scrollHeight > el.clientHeight) {
+        el.style.height = `${el.scrollHeight}px`;
+      }
+      return;
+    }
     el.style.height = "auto";
-    if (text) el.style.height = `${el.scrollHeight}px`;
+    el.style.height = `${el.scrollHeight}px`;
   }, [text]);
 
   const keep = () => {
@@ -129,27 +163,17 @@ export function CaptureField({ now }: { now: number }) {
     textRef.current = "";
     setText("");
     setKept(true);
-    window.setTimeout(() => setKept(false), 1100);
+    window.clearTimeout(keptTimerRef.current);
+    keptTimerRef.current = window.setTimeout(() => setKept(false), 1100);
     if (ready) send(trimmed);
-    else queue(trimmed, ownerRef.current);
+    else queue(trimmed, ownerRef.current ?? null);
   };
 
-  const date = new Date(now);
-  const clock = date
-    .toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-    .toLowerCase();
-  // Day first, like every other date in drft: "Friday 6 November".
-  const day = `${date.toLocaleDateString("en-US", { weekday: "long" })} ${date.getDate()} ${date.toLocaleDateString("en-US", { month: "long" })}`;
   const typed = text.trim() !== "";
 
-  // A sheet of paper at the center of the room: today on top, your words
-  // in the middle, and the one action at its foot. The sheet is there
-  // before you type, so it is always clear where words go.
   return (
     <div data-capture className="flex w-full max-w-[608px] flex-col rounded-[14px] bg-scr px-4 pt-4 pb-3.5 shadow-lift ring-1 ring-line ring-inset sm:px-10 sm:pt-8 sm:pb-7">
-      <span className="text-[14px] text-pl tabular-nums">
-        {day} · {clock}
-      </span>
+      <CaptureClock />
       <textarea
         ref={areaRef}
         value={text}
@@ -194,4 +218,4 @@ export function CaptureField({ now }: { now: number }) {
       </div>
     </div>
   );
-}
+});

@@ -1,27 +1,24 @@
-import { BookmarkSimple } from "@phosphor-icons/react";
 import { Link } from "@tanstack/react-router";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { memo } from "react";
 import { heldAge } from "../thoughts/format";
+import { BookmarkSimple } from "../ui/Icons";
 import type { HeldCard } from "./layout";
 import type { ToggleHold } from "./useHold";
 
 // While a card is hovered or focused, the cards it's related to are
-// outlined and the rest step back.
-export type CardState = "rest" | "focus" | "related" | "dim";
+// highlighted and the rest step back via CSS container dimming (so hovering
+// never re-renders all 200 cards).
+export type CardState = "rest" | "focus" | "related";
+
+const FROM_HELD = { from: "held" as const };
 
 const STATE_CLASS: Record<CardState, string> = {
   rest: "hover:bg-tint",
   focus: "bg-tint",
   related: "bg-tint/60",
-  dim: "opacity-40",
 };
 
-// One held thought in the list (rows, like Resting and Related): your words in full (very long ones stop
-// at ten lines; the thought page has the rest), the start of your notes
-// behind the notebook's vermilion margin rule, how long it's been held,
-// and how many of the other held thoughts it's related to. Its one
-// control, letting go, waits in the corner until you're on the card.
 export const HeldCardView = memo(function HeldCardView({
   card,
   links,
@@ -40,14 +37,15 @@ export const HeldCardView = memo(function HeldCardView({
   prewarm: (id: Id<"thoughts">) => void;
 }) {
   const age = heldAge(card.heldAt, now);
-  // The notes' first paragraph, clamped by the browser at a line end, so
-  // the preview never strands a lone word ("on a…").
-  const notes = card.notes.trim().split(/\n\s*\n|\n/)[0]?.trim() ?? "";
+  const trimmedNotes = card.notes.trim();
+  const nl = trimmedNotes.indexOf("\n");
+  const notes = (nl === -1 ? trimmedNotes : trimmedNotes.slice(0, nl)).trim();
   return (
     <article
       data-hold-id={card._id}
       data-held-at={card.heldAt}
       data-hold-notice=""
+      data-near={state !== "rest" ? "" : undefined}
       onPointerEnter={() => {
         onFocusCard(card._id);
         prewarm(card._id);
@@ -60,7 +58,7 @@ export const HeldCardView = memo(function HeldCardView({
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) onFocusCard(null);
       }}
-      className={`group divided relative -mx-2.5 rounded-card transition-[opacity,background-color] duration-200 first:before:hidden motion-reduce:transition-none ${STATE_CLASS[state]}`}
+      className={`cv-row group divided relative -mx-2.5 rounded-card transition-[opacity,background-color] duration-200 first:before:hidden motion-reduce:transition-none ${STATE_CLASS[state]}`}
     >
       {state === "related" && (
         <span className="absolute top-2 right-11 rounded-full bg-pg px-1.5 text-[11.5px] leading-[17px] font-medium text-dot-ink ring-1 ring-dot-edge ring-inset">
@@ -70,7 +68,7 @@ export const HeldCardView = memo(function HeldCardView({
       <Link
         to="/thought/$thoughtId"
         params={{ thoughtId: card._id }}
-        search={{ from: "held" }}
+        search={FROM_HELD}
         className="block rounded-card px-2.5 py-4"
       >
         <p className="line-clamp-10 text-[16px] leading-[1.45] text-pretty whitespace-pre-wrap text-ink [@media(hover:hover)]:pr-8">
@@ -82,7 +80,6 @@ export const HeldCardView = memo(function HeldCardView({
           </p>
         )}
         <span className="mt-2.5 flex items-center gap-2 text-[13px] text-pl">
-          {/* One line of facts about the card, not a separate control. */}
           <span className="whitespace-nowrap tabular-nums">
             Held {age.long}
             {links > 0 && " · echoes another"}
@@ -94,7 +91,7 @@ export const HeldCardView = memo(function HeldCardView({
         onClick={() => toggle(card._id, card.heldAt, { notice: true })}
         aria-label="Let go"
         title="Let go (h)"
-        className="absolute top-3.5 right-2 flex size-7 items-center justify-center rounded-full bg-line/70 text-[13px] text-pt opacity-0 hover:bg-tint hover:text-ink transition-opacity group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
+        className="absolute top-3.5 right-2 flex size-7 items-center justify-center rounded-full bg-line/70 text-[13px] text-pt opacity-0 transition-opacity hover:bg-tint hover:text-ink group-focus-within:opacity-100 group-hover:opacity-100 focus-visible:opacity-100"
       >
         <BookmarkSimple aria-hidden="true" weight="fill" />
       </button>

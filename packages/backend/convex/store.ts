@@ -20,23 +20,29 @@ const BACKFILL_MAXIMUM_BYTES_READ = 4_000_000;
 export const enrichmentContext = internalQuery({
   args: { thoughtIds: v.array(v.id("thoughts")) },
   handler: async (ctx, { thoughtIds }) => {
+    const [fetched, embeddingsMoved] = await Promise.all([
+      Promise.all(thoughtIds.map((id) => ctx.db.get(id))),
+      migrated(ctx, "embeddingsMoved"),
+    ]);
+    const existing = fetched.filter((t): t is Doc<"thoughts"> => t !== null);
+    const uniqueUsers = [...new Set(existing.map((t) => t.userId))];
+    const allowedList = await Promise.all(
+      uniqueUsers.map((userId) => allowsAiConnections(ctx, userId)),
+    );
     const allowedByUser = new Map<string, boolean>();
+    for (let i = 0; i < uniqueUsers.length; i++) {
+      allowedByUser.set(uniqueUsers[i], allowedList[i]);
+    }
     const thoughts = [];
-    for (const thoughtId of thoughtIds) {
-      const thought = await ctx.db.get(thoughtId);
-      if (!thought) continue;
-      let allowed = allowedByUser.get(thought.userId);
-      if (allowed === undefined) {
-        allowed = await allowsAiConnections(ctx, thought.userId);
-        allowedByUser.set(thought.userId, allowed);
-      }
-      if (allowed)
+    for (const thought of existing) {
+      if (allowedByUser.get(thought.userId)) {
         thoughts.push({ _id: thought._id, userId: thought.userId, text: thought.text });
+      }
     }
     return {
       thoughts,
       // Embeddings not yet moved are only findable where they were written.
-      searchLegacyIndex: !(await migrated(ctx, "embeddingsMoved")),
+      searchLegacyIndex: !embeddingsMoved,
     };
   },
 });
@@ -67,27 +73,29 @@ export const enriched = internalMutation({
     if (!thought || !(await allowsAiConnections(ctx, thought.userId))) return;
     await saveEmbedding(ctx, thought, embedding);
 
+    const sorted = [...neighbours]
+      .filter((hit) => hit.score >= LINK_THRESHOLD)
+      .sort((a, b) => b.score - a.score);
+    const resolvedIds = await Promise.all(
+      sorted.map(async (hit) =>
+        "thoughtId" in hit
+          ? hit.thoughtId
+          : (await ctx.db.get(hit.embeddingId))?.thoughtId,
+      ),
+    );
     const seen = new Set<Id<"thoughts">>();
     let weighed = 0;
     let linked = 0;
-    for (const hit of [...neighbours].sort((a, b) => b.score - a.score)) {
-      if (
-        hit.score < LINK_THRESHOLD ||
-        weighed === LINK_CANDIDATES ||
-        linked === MAX_LINKS_PER_ENRICH
-      )
-        break;
-      const toId =
-        "thoughtId" in hit
-          ? hit.thoughtId
-          : (await ctx.db.get(hit.embeddingId))?.thoughtId;
+    for (let i = 0; i < sorted.length; i++) {
+      if (weighed === LINK_CANDIDATES || linked === MAX_LINKS_PER_ENRICH) break;
+      const toId = resolvedIds[i];
       // A thought enriched again finds itself first; that is not a neighbour.
       // Nor is one already weighed: while embeddings are being moved, the
       // same thought can come back from both searches.
       if (toId === thoughtId || (toId && seen.has(toId))) continue;
       if (toId) seen.add(toId);
       weighed += 1;
-      if (toId && (await link(ctx, thought, toId, hit.score))) linked += 1;
+      if (toId && (await link(ctx, thought, toId, sorted[i].score))) linked += 1;
     }
   },
 });
@@ -105,18 +113,18 @@ async function link(
   score: number,
 ): Promise<boolean> {
   if (from._id === toId) return false;
-  const to = await ctx.db.get(toId);
-  if (!to || to.userId !== from.userId) return false;
-  for (const [a, b] of [
-    [from._id, toId],
-    [toId, from._id],
-  ]) {
-    const existing = await ctx.db
+  const [to, forward, reverse] = await Promise.all([
+    ctx.db.get(toId),
+    ctx.db
       .query("connections")
-      .withIndex("by_from_and_to", (q) => q.eq("fromId", a).eq("toId", b))
-      .first();
-    if (existing) return false;
-  }
+      .withIndex("by_from_and_to", (q) => q.eq("fromId", from._id).eq("toId", toId))
+      .first(),
+    ctx.db
+      .query("connections")
+      .withIndex("by_from_and_to", (q) => q.eq("fromId", toId).eq("toId", from._id))
+      .first(),
+  ]);
+  if (!to || to.userId !== from.userId || forward || reverse) return false;
   await ctx.db.insert("connections", {
     fromId: from._id,
     toId,
