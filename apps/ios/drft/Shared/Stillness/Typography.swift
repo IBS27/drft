@@ -47,29 +47,48 @@ struct GeistFace: Hashable {
     }
 
     @MainActor private static var fontCache: [FontCacheKey: UIFont] = [:]
+    @MainActor private static var lastSize: CGFloat = -1
+    @MainActor private static var lastWeight: GeistWeight = .regular
+    @MainActor private static var lastStyle: Font.TextStyle = .body
+    @MainActor private static var lastDT: DynamicTypeSize = .large
+    @MainActor private static var lastFont: UIFont?
 
     @MainActor
     func uiFont(at dynamicTypeSize: DynamicTypeSize) -> UIFont {
+        if let cached = Self.lastFont,
+           Self.lastSize == size,
+           Self.lastWeight == weight,
+           Self.lastStyle == style,
+           Self.lastDT == dynamicTypeSize {
+            return cached
+        }
         let key = FontCacheKey(
             size: size,
             weight: weight,
             style: style,
             dynamicTypeSize: dynamicTypeSize
         )
+        let font: UIFont
         if let cached = Self.fontCache[key] {
-            return cached
-        }
-        let scaled = UIFontMetrics(forTextStyle: style.uiTextStyle).scaledValue(
-            for: size,
-            compatibleWith: UITraitCollection(
-                preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize)
+            font = cached
+        } else {
+            let scaled = UIFontMetrics(forTextStyle: style.uiTextStyle).scaledValue(
+                for: size,
+                compatibleWith: UITraitCollection(
+                    preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize)
+                )
             )
-        )
-        // SwiftUI sets a scaled custom font at a whole number of points.
-        let pointSize = scaled.rounded()
-        let font = UIFont(name: weight.postScriptName, size: pointSize)
-            ?? .systemFont(ofSize: pointSize)
-        Self.fontCache[key] = font
+            // SwiftUI sets a scaled custom font at a whole number of points.
+            let pointSize = scaled.rounded()
+            font = UIFont(name: weight.postScriptName, size: pointSize)
+                ?? .systemFont(ofSize: pointSize)
+            Self.fontCache[key] = font
+        }
+        Self.lastSize = size
+        Self.lastWeight = weight
+        Self.lastStyle = style
+        Self.lastDT = dynamicTypeSize
+        Self.lastFont = font
         return font
     }
 }

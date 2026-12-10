@@ -19,16 +19,33 @@ export function hitOptionId(listboxId: string, index: number) {
   return `${listboxId}-${index}`;
 }
 
+const lowerPreviewCache = new WeakMap<Collection["thoughts"], string[]>();
+
+function getLowerPreviews(rows: Collection["thoughts"]): string[] {
+  let cached = lowerPreviewCache.get(rows);
+  if (!cached) {
+    cached = new Array(rows.length);
+    for (let i = 0; i < rows.length; i += 1) {
+      cached[i] = rows[i].preview.toLowerCase();
+    }
+    lowerPreviewCache.set(rows, cached);
+  }
+  return cached;
+}
+
 function parseWords(query: string): string[] {
   return query.toLowerCase().split(/\s+/).filter(Boolean);
 }
 
-function localMatch(text: string, words: string[]): boolean {
-  const lower = text.toLowerCase();
+function lowerMatches(lower: string, words: string[]): boolean {
   for (let i = 0; i < words.length; i += 1) {
     if (!lower.includes(words[i])) return false;
   }
   return true;
+}
+
+function localMatch(text: string, words: string[]): boolean {
+  return lowerMatches(text.toLowerCase(), words);
 }
 
 // Instant local-first search: filters already-loaded in-memory collection
@@ -85,10 +102,11 @@ export function useThoughtSearch(query: string) {
       const kept = readMemoryCached<{ answer: Collection }>(readAs, "collection");
       const rows = kept?.answer.thoughts;
       if (rows) {
+        const lowers = getLowerPreviews(rows);
         const local: Hit[] = [];
         for (let i = 0; i < rows.length && local.length < LOCAL_HIT_LIMIT; i += 1) {
-          const row = rows[i];
-          if (localMatch(row.preview, words)) {
+          if (lowerMatches(lowers[i], words)) {
+            const row = rows[i];
             local.push({
               _id: row._id,
               text: row.preview,

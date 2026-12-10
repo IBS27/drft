@@ -12,13 +12,13 @@ import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { dateLine } from "../thoughts/format";
 import { useThoughtPrewarm } from "../thoughts/useThoughtPrewarm";
 import {
-  bend,
   HALO,
   LABEL_GAP,
   LEGEND_GAP,
   MAX_SCALE,
   MIN_SCALE,
   ownName,
+  pickBowRaw,
   type Box,
   type Point,
   type ViewTransform,
@@ -184,31 +184,100 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
   }, [activeId, layout.links]);
   const active = activeId && byId.has(activeId) ? thoughts.get(activeId) : undefined;
 
-  // Precompute scaled edge paths and positions: depends ONLY on `scale` (not pan x/y).
+  // Precompute scaled edge paths and AABBs: depends ONLY on `scale` (not pan x/y).
   const scaledEdges = useMemo(() => {
-    const list: Array<{ id: string; sourceId: string; targetId: string; d: string }> = [];
+    const list: Array<{
+      id: string;
+      sourceId: string;
+      targetId: string;
+      d: string;
+      minX: number;
+      minY: number;
+      maxX: number;
+      maxY: number;
+    }> = [];
     for (let i = 0; i < layout.links.length; i += 1) {
       const link = layout.links[i];
       const source = byId.get(link.sourceId);
       const target = byId.get(link.targetId);
       if (!source || !target) continue;
-      const sName = ownNames.get(source.id) ?? ownName(source);
-      const tName = ownNames.get(target.id) ?? ownName(target);
-      const { from, via, to } = bend(
-        { x: (source.x ?? 0) * scale, y: (source.y ?? 0) * scale },
-        sName,
-        { x: (target.x ?? 0) * scale, y: (target.y ?? 0) * scale },
-        tName,
-      );
+      const sx = (source.x ?? 0) * scale;
+      const sy = (source.y ?? 0) * scale;
+      const tx0 = (target.x ?? 0) * scale;
+      const ty0 = (target.y ?? 0) * scale;
+      let fx: number;
+      let fy: number;
+      let tx: number;
+      let ty: number;
+      let name: Box;
+      if (sx <= tx0) {
+        fx = sx;
+        fy = sy;
+        tx = tx0;
+        ty = ty0;
+        name = ownNames.get(source.id) ?? ownName(source);
+      } else {
+        fx = tx0;
+        fy = ty0;
+        tx = sx;
+        ty = sy;
+        name = ownNames.get(target.id) ?? ownName(target);
+      }
+      const dx = tx - fx;
+      const dy = ty - fy;
+      const picked = pickBowRaw(dx, dy, name.x0, name.y0, name.y1);
+      const b = picked >= 0 ? picked : 0;
+      const vx = fx + b * dx;
+      const vy = fy + (1 - b) * dy;
       list.push({
         id: link.id,
         sourceId: link.sourceId,
         targetId: link.targetId,
-        d: `M${from.x} ${from.y}Q${via.x} ${via.y} ${to.x} ${to.y}`,
+        d:
+          b === 0.5
+            ? `M${fx} ${fy}L${tx} ${ty}`
+            : `M${fx} ${fy}Q${vx} ${vy} ${tx} ${ty}`,
+        minX: fx,
+        maxX: tx,
+        minY: fy < ty ? fy : ty,
+        maxY: fy > ty ? fy : ty,
       });
     }
     return list;
   }, [byId, layout.links, ownNames, scale]);
+
+  // Viewport culling when zoomed into large maps (generous 360px overscan so
+  // rAF DOM panning never pops elements into view before pointer-up commits).
+  const cullBounds = useMemo(() => {
+    if (size.width <= 0 || layout.nodes.length <= 60 || scale <= layout.fit.scale * 1.15) {
+      return null;
+    }
+    const pad = 360;
+    return {
+      minX: -view.x - pad,
+      minY: -view.y - pad,
+      maxX: size.width - view.x + pad,
+      maxY: size.height - view.y + pad,
+    };
+  }, [layout.fit.scale, layout.nodes.length, scale, size.height, size.width, view.x, view.y]);
+
+  const visibleEdges = useMemo(() => {
+    if (!cullBounds) return scaledEdges;
+    const { minX, minY, maxX, maxY } = cullBounds;
+    return scaledEdges.filter(
+      (e) => e.maxX >= minX && e.minX <= maxX && e.maxY >= minY && e.minY <= maxY,
+    );
+  }, [cullBounds, scaledEdges]);
+
+  const visibleNodes = useMemo(() => {
+    if (!cullBounds) return layout.nodes;
+    const { minX, minY, maxX, maxY } = cullBounds;
+    return layout.nodes.filter((n) => {
+      const x = (n.x ?? 0) * scale;
+      const y = (n.y ?? 0) * scale;
+      return x >= minX && x <= maxX && y >= minY && y <= maxY;
+    });
+  }, [cullBounds, layout.nodes, scale]);
 
   // Label placement depends ONLY on `scale` (never pan x/y).
   const restingLabels = useMemo(
@@ -236,7 +305,18 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
   }, [activeId, createdAt, degree, layout.nodes, neighbors, restingLabels, scale]);
 
   const visibleLabels = useMemo(() => {
-    const out = layout.nodes.filter((node) => labels.has(node.id));
+    const out = layout.nodes.filter((node) => {
+      if (!labels.has(node.id)) return false;
+      if (!cullBounds) return true;
+      const x = (node.x ?? 0) * scale;
+      const y = (node.y ?? 0) * scale;
+      return (
+        x + node.r + LABEL_GAP + node.w >= cullBounds.minX &&
+        x <= cullBounds.maxX &&
+        y + node.h >= cullBounds.minY &&
+        y - node.h <= cullBounds.maxY
+      );
+    });
     if (activeId) {
       out.sort(
         (a, b) =>
@@ -245,7 +325,7 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
       );
     }
     return out;
-  }, [activeId, labels, layout.nodes, neighbors]);
+  }, [activeId, cullBounds, labels, layout.nodes, neighbors, scale]);
 
   const open = useCallback(
     (id: string) => {
@@ -305,6 +385,11 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
     if (state.current.x !== state.transform.x || state.current.y !== state.transform.y) {
       viewRef.current = state.current;
       setUserView(state.current);
+    } else if (worldRef.current) {
+      worldRef.current.setAttribute(
+        "transform",
+        `translate(${state.transform.x} ${state.transform.y})`,
+      );
     }
   };
 
@@ -338,7 +423,7 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
           >
             <g ref={worldRef} transform={`translate(${view.x} ${view.y})`}>
               <g aria-hidden="true" className="pointer-events-none">
-                {scaledEdges.map((edge) => {
+                {visibleEdges.map((edge) => {
                   const near = activeId === edge.sourceId || activeId === edge.targetId;
                   return (
                     <path
@@ -354,7 +439,7 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
                 })}
               </g>
 
-              {layout.nodes.map((node) => {
+              {visibleNodes.map((node) => {
                 const selected = node.id === activeId;
                 const near = selected || neighbors.has(node.id);
                 const connected = degree.get(node.id) ?? 0;

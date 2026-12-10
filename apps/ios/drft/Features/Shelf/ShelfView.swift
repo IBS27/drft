@@ -482,27 +482,29 @@ private struct ShelfRowLabel: View {
     let age: String
     let measuredWidth: CGFloat?
 
-    private var lastLineDescends: Bool {
-        if let measuredWidth, measuredWidth > 0 {
-            return WordFit.measureResult(
-                for: thought.preview,
-                width: measuredWidth,
-                font: StillnessType.rowFace.uiFont(at: dynamicTypeSize),
-                lineSpacing: 3,
-                lineLimit: 2
-            ).lastLineDescends
-        }
-        return observedLastLineDescends
+    private var precomputedMeasurement: WordFit.Measurement? {
+        guard let measuredWidth, measuredWidth > 0 else { return nil }
+        return WordFit.measureResult(
+            for: thought.preview,
+            width: measuredWidth,
+            font: StillnessType.rowFace.uiFont(at: dynamicTypeSize),
+            lineSpacing: 3,
+            lineLimit: 2
+        )
     }
 
     var body: some View {
+        let measurement = precomputedMeasurement
+        let lastLineDescends = measurement?.lastLineDescends ?? observedLastLineDescends
+
         HStack(alignment: .firstTextBaseline, spacing: 20) {
             WordTruncatedText(
                 text: thought.preview,
                 face: StillnessType.rowFace,
                 lineSpacing: 3,
                 measuredWidth: measuredWidth,
-                onLastLineDescends: measuredWidth == nil
+                precomputed: measurement,
+                onLastLineDescends: measurement == nil
                     ? { observedLastLineDescends = $0 }
                     : nil
             )

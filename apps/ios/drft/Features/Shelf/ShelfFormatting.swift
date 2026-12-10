@@ -31,6 +31,14 @@ enum ShelfFormatting {
         let nextYearStartMs: Double
     }
 
+    private struct DayEntry {
+        let shortWeekday: String
+        let longWeekday: String
+        let dayMonth: String
+        let dayMonthYear: String
+        let year: Int
+    }
+
     private static let monthShort = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun",
         "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -54,39 +62,73 @@ enum ShelfFormatting {
     }()
 
     private static var cachedDayContext: DayContext?
+    private static var cachedTodayStartMs: Double = Double.infinity
+    private static var cachedSixDaysAgoStartMs: Double = Double.infinity
+    private static var cachedCurrentYear: Int = 0
     private static var cachedDayEndMs: Double = -Double.infinity
-    private static var lastEnvSyncTime: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
 
-    // Precomputed DST transition table (typically ~16 entries covering 2020..now+2y)
-    // so historical timestamp offsets resolve in O(1) pure integer comparisons with
-    // zero ObjC NSTimeZone bridges. Falls back to half-hour bucket cache outside range.
+    // Event-driven TZ/locale observers installed once (zero per-call clock polling).
+    private static let observersInstalled: Bool = {
+        let center = NotificationCenter.default
+        center.addObserver(
+            forName: .NSSystemTimeZoneDidChange,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { ShelfFormatting.invalidateEnvironmentCache() }
+        }
+        center.addObserver(
+            forName: NSLocale.currentLocaleDidChangeNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated { ShelfFormatting.invalidateEnvironmentCache() }
+        }
+        return true
+    }()
+
+    // Precomputed DST transition table (2020..now+2y) + 1-entry MRU interval cache.
     private static var fixedTZOffsetSeconds: Int? = detectFixedOffset(cachedTimeZone)
-    private static var tzTransitionRangeStart: Int64 = 0
-    private static var tzTransitionRangeEnd: Int64 = 0
-    private static var tzTransitions: [(startSec: Int64, offset: Int)] = buildTransitionTable(for: cachedTimeZone)
+    private static var tzTransitionTable: (entries: ContiguousArray<(startSec: Int64, offset: Int)>, start: Int64, end: Int64) = buildTransitionTable(for: cachedTimeZone)
+    private static var lastTransStart: Int64 = 0
+    private static var lastTransEnd: Int64 = 0
+    private static var lastTransOffset: Int = 0
     private static var tzOffsetByHour: [Int64: Int] = [:]
-    private static var dayLabelCache: [Int: (shortWeekday: String, longWeekday: String, dayMonth: String, dayMonthYear: String, year: Int)] = [:]
+
+    // Direct-indexed flat day-label cache centered around today (±2048 days).
+    private static let dayRingSpan = 4_096
+    private static let dayRingHalf = 2_048
+    private static var dayRingBase: Int = Int(Date.now.timeIntervalSince1970 / 86_400) - 2_048
+    private static var dayRing = ContiguousArray<DayEntry?>(repeating: nil, count: 4_096)
+    private static var dayLabelOverflow: [Int: DayEntry] = [:]
+
+    // Direct-indexed 1,440-entry clock string tables (zero string interpolation per row).
+    private static var clockLower = ContiguousArray<String?>(repeating: nil, count: 1_440)
+    private static var clockUpper = ContiguousArray<String?>(repeating: nil, count: 1_440)
 
     private static func detect24HourClock(locale: Locale) -> Bool {
         let template = DateFormatter.dateFormat(fromTemplate: "j", options: 0, locale: locale) ?? ""
         return !template.contains("a")
     }
 
-    /// If the timezone has no upcoming or recent DST transitions (e.g. UTC),
-    /// its GMT offset is constant; otherwise query the precomputed table.
+    private static let dstProbeStartSec: Int64 = 1_577_836_800 // 2020-01-01T00:00:00Z
+
     private static func detectFixedOffset(_ tz: TimeZone) -> Int? {
-        tz.nextDaylightSavingTimeTransition == nil ? tz.secondsFromGMT() : nil
+        // Probe from 2020-01-01 rather than "now" so zones that abolished DST
+        // recently (e.g. America/Mexico_City in 2022) still build the
+        // historical transition table for older thoughts.
+        tz.nextDaylightSavingTimeTransition(after: Date(timeIntervalSince1970: Double(dstProbeStartSec))) == nil
+            ? tz.secondsFromGMT()
+            : nil
     }
 
-    private static func buildTransitionTable(for tz: TimeZone) -> [(startSec: Int64, offset: Int)] {
-        guard tz.nextDaylightSavingTimeTransition != nil else {
-            tzTransitionRangeStart = 0
-            tzTransitionRangeEnd = 0
-            return []
+    private static func buildTransitionTable(for tz: TimeZone) -> (entries: ContiguousArray<(startSec: Int64, offset: Int)>, start: Int64, end: Int64) {
+        let startSec: Int64 = dstProbeStartSec
+        guard tz.nextDaylightSavingTimeTransition(after: Date(timeIntervalSince1970: Double(startSec))) != nil else {
+            return ([], 0, 0)
         }
-        let startSec: Int64 = 1_577_836_800 // 2020-01-01T00:00:00Z
         let endSec = Int64(Date.now.timeIntervalSince1970) + 2 * 366 * 86_400
-        var entries: [(startSec: Int64, offset: Int)] = []
+        var entries = ContiguousArray<(startSec: Int64, offset: Int)>()
         entries.reserveCapacity(24)
 
         var cursor = startSec
@@ -102,98 +144,94 @@ enum ShelfFormatting {
             entries.append((nextSec, tz.secondsFromGMT(for: next)))
             cursor = nextSec
         }
-        tzTransitionRangeStart = startSec
-        tzTransitionRangeEnd = endSec
-        return entries
+        return (entries, startSec, endSec)
     }
 
     /// Call on timezone/locale change notifications to invalidate caches immediately.
     static func invalidateEnvironmentCache() {
-        lastEnvSyncTime = -Double.infinity
-        syncEnvironmentIfNeeded(force: true)
-    }
-
-    private static func syncEnvironmentIfNeeded(force: Bool = false) {
-        let now = CFAbsoluteTimeGetCurrent()
-        // Checking TimeZone.current / Locale.current bridges through CF locks;
-        // throttle implicit checks to once per second (explicit notifications
-        // call invalidateEnvironmentCache() immediately).
-        if !force && now - lastEnvSyncTime < 1.0 {
-            return
-        }
-        lastEnvSyncTime = now
         let currentTZ = TimeZone.current
         let currentLoc = Locale.current
         if currentTZ != cachedTimeZone {
             cachedTimeZone = currentTZ
             cachedCalendar.timeZone = currentTZ
             fixedTZOffsetSeconds = detectFixedOffset(currentTZ)
-            tzTransitions = buildTransitionTable(for: currentTZ)
+            tzTransitionTable = buildTransitionTable(for: currentTZ)
+            lastTransStart = 0
+            lastTransEnd = 0
+            lastTransOffset = 0
             tzOffsetByHour.removeAll(keepingCapacity: true)
             cachedDayContext = nil
-            dayLabelCache.removeAll(keepingCapacity: true)
+            cachedTodayStartMs = Double.infinity
+            cachedSixDaysAgoStartMs = Double.infinity
+            cachedDayEndMs = -Double.infinity
+            for i in 0..<dayRingSpan { dayRing[i] = nil }
+            dayLabelOverflow.removeAll(keepingCapacity: true)
         }
         if currentLoc != cachedLocale {
             cachedLocale = currentLoc
             uses24HourClock = detect24HourClock(locale: currentLoc)
+            for i in 0..<1_440 {
+                clockLower[i] = nil
+                clockUpper[i] = nil
+            }
         }
     }
 
-    /// Converts local Unix seconds to Gregorian (year, month 1..12, day 1..31,
-    /// weekday 0=Sun..6=Sat, hour 0..23, minute 0..59) in pure O(1) integer arithmetic.
-    private static func civilParts(fromEpochSeconds epochSeconds: Double) -> (
-        localDay: Int,
-        year: Int,
-        month: Int,
-        day: Int,
-        weekday: Int,
-        hour: Int,
-        minute: Int
-    ) {
-        let epochFloor = Int64(floor(epochSeconds))
-        let offset: Int
-        if let fixed = fixedTZOffsetSeconds {
-            offset = fixed
-        } else if epochFloor >= tzTransitionRangeStart && epochFloor < tzTransitionRangeEnd && !tzTransitions.isEmpty {
-            // Most thoughts are recent, so scanning backward from the latest
-            // DST transition hits in 1–3 integer comparisons.
-            var resolved = tzTransitions[0].offset
-            var i = tzTransitions.count - 1
+    @inline(__always)
+    private static func tzOffsetSeconds(forEpochFloor epochFloor: Int64) -> Int {
+        if let fixed = fixedTZOffsetSeconds, epochFloor >= dstProbeStartSec {
+            return fixed
+        }
+        if epochFloor >= lastTransStart && epochFloor < lastTransEnd {
+            return lastTransOffset
+        }
+        let table = tzTransitionTable
+        if epochFloor >= table.start && epochFloor < table.end && !table.entries.isEmpty {
+            let n = table.entries.count
+            var i = n - 1
             while i >= 0 {
-                if epochFloor >= tzTransitions[i].startSec {
-                    resolved = tzTransitions[i].offset
-                    break
+                let start = table.entries[i].startSec
+                if epochFloor >= start {
+                    lastTransStart = start
+                    lastTransEnd = (i + 1 < n) ? table.entries[i + 1].startSec : table.end
+                    lastTransOffset = table.entries[i].offset
+                    return lastTransOffset
                 }
                 i -= 1
             }
-            offset = resolved
-        } else {
-            let halfHourBucket = epochFloor >= 0 ? epochFloor / 1_800 : (epochFloor - 1_799) / 1_800
-            if let cached = tzOffsetByHour[halfHourBucket] {
-                offset = cached
-            } else {
-                let resolved = cachedTimeZone.secondsFromGMT(for: Date(timeIntervalSince1970: Double(halfHourBucket * 1_800)))
-                if tzOffsetByHour.count >= 2_048 {
-                    tzOffsetByHour.removeAll(keepingCapacity: true)
-                }
-                tzOffsetByHour[halfHourBucket] = resolved
-                offset = resolved
-            }
+            return table.entries[0].offset
         }
-        let localSec = epochFloor + Int64(offset)
+        let halfHourBucket = epochFloor >= 0 ? epochFloor / 1_800 : (epochFloor - 1_799) / 1_800
+        if let cached = tzOffsetByHour[halfHourBucket] {
+            return cached
+        }
+        let resolved = cachedTimeZone.secondsFromGMT(for: Date(timeIntervalSince1970: Double(halfHourBucket * 1_800)))
+        if tzOffsetByHour.count >= 2_048 {
+            tzOffsetByHour.removeAll(keepingCapacity: true)
+        }
+        tzOffsetByHour[halfHourBucket] = resolved
+        return resolved
+    }
+
+    @inline(__always)
+    private static func localDayAndMinute(fromEpochSeconds epochSeconds: Double) -> (localDay: Int, minuteOfDay: Int) {
+        let epochFloor = Int64(floor(epochSeconds))
+        let localSec = epochFloor + Int64(tzOffsetSeconds(forEpochFloor: epochFloor))
         var localDay = Int(localSec / 86_400)
         var rem = Int(localSec % 86_400)
         if rem < 0 {
             rem += 86_400
             localDay -= 1
         }
-        let hour = rem / 3_600
-        let minute = (rem % 3_600) / 60
+        return (localDay, rem / 60)
+    }
 
-        // Howard Hinnant's civil_from_days (days since 1970-01-01, which was Thursday = 4).
+    @inline(__always)
+    private static func buildDayEntry(for localDay: Int) -> DayEntry {
         var wd = (localDay + 4) % 7
         if wd < 0 { wd += 7 }
 
+        // Howard Hinnant's civil_from_days
         let z = localDay + 719_468
         let era = (z >= 0 ? z : z - 146_096) / 146_097
         let doe = z - era * 146_097
@@ -204,50 +242,71 @@ enum ShelfFormatting {
         let d = doy - (153 * mp + 2) / 5 + 1
         let m = mp + (mp < 10 ? 3 : -9)
         if m <= 2 { y += 1 }
-        return (localDay, y, m, d, wd, hour, minute)
-    }
 
-    private static func dayStrings(for localDay: Int, year: Int, month: Int, day: Int, weekday: Int) -> (
-        shortWeekday: String,
-        longWeekday: String,
-        dayMonth: String,
-        dayMonthYear: String,
-        year: Int
-    ) {
-        if let cached = dayLabelCache[localDay] {
-            return cached
-        }
-        let mShort = monthShort[month - 1]
-        let dm = "\(day) \(mShort)"
-        let yy = abs(year) % 100
+        let dm = "\(d) \(monthShort[m - 1])"
+        let yy = abs(y) % 100
         let dmy = yy < 10 ? "\(dm) 0\(yy)" : "\(dm) \(yy)"
-        let entry = (
-            shortWeekday: weekdayShort[weekday],
-            longWeekday: weekdayLong[weekday],
+        return DayEntry(
+            shortWeekday: weekdayShort[wd],
+            longWeekday: weekdayLong[wd],
             dayMonth: dm,
             dayMonthYear: dmy,
-            year: year
+            year: y
         )
-        if dayLabelCache.count >= 512 {
-            dayLabelCache.removeAll(keepingCapacity: true)
-        }
-        dayLabelCache[localDay] = entry
-        return entry
     }
 
-    private static func formatClock(hour: Int, minute: Int, lowercase: Bool) -> String {
+    @inline(__always)
+    private static func dayEntry(for localDay: Int) -> DayEntry {
+        let slot = localDay - dayRingBase
+        if slot >= 0 && slot < dayRingSpan {
+            if let existing = dayRing[slot] {
+                return existing
+            }
+            let built = buildDayEntry(for: localDay)
+            dayRing[slot] = built
+            return built
+        }
+        if let existing = dayLabelOverflow[localDay] {
+            return existing
+        }
+        let built = buildDayEntry(for: localDay)
+        if dayLabelOverflow.count >= 512 {
+            dayLabelOverflow.removeAll(keepingCapacity: true)
+        }
+        dayLabelOverflow[localDay] = built
+        return built
+    }
+
+    @inline(__always)
+    private static func formatClock(minuteOfDay: Int, lowercase: Bool) -> String {
+        if lowercase {
+            if let cached = clockLower[minuteOfDay] { return cached }
+        } else {
+            if let cached = clockUpper[minuteOfDay] { return cached }
+        }
+        let hour = minuteOfDay / 60
+        let minute = minuteOfDay % 60
         let minStr = minute < 10 ? "0\(minute)" : "\(minute)"
+        let formatted: String
         if uses24HourClock {
-            return "\(hour):\(minStr)"
+            formatted = "\(hour):\(minStr)"
+        } else {
+            let isPM = hour >= 12
+            let h12 = hour % 12 == 0 ? 12 : hour % 12
+            let suffix = isPM ? (lowercase ? "pm" : "PM") : (lowercase ? "am" : "AM")
+            formatted = "\(h12):\(minStr) \(suffix)"
         }
-        let isPM = hour >= 12
-        let h12 = hour % 12 == 0 ? 12 : hour % 12
-        let suffix = isPM ? (lowercase ? "pm" : "PM") : (lowercase ? "am" : "AM")
-        return "\(h12):\(minStr) \(suffix)"
+        if lowercase {
+            clockLower[minuteOfDay] = formatted
+        } else {
+            clockUpper[minuteOfDay] = formatted
+        }
+        return formatted
     }
 
+    @inline(__always)
     static func dayContext(for now: Date = .now) -> DayContext {
-        syncEnvironmentIfNeeded()
+        _ = observersInstalled
         let nowMs = now.timeIntervalSince1970 * 1_000
         if let existing = cachedDayContext,
            nowMs >= existing.todayStartMs,
@@ -282,7 +341,15 @@ enum ShelfFormatting {
             nextYearStartMs: nextYearStart.timeIntervalSince1970 * 1_000
         )
         cachedDayContext = context
+        cachedTodayStartMs = context.todayStartMs
+        cachedSixDaysAgoStartMs = context.sixDaysAgoStartMs
+        cachedCurrentYear = year
         cachedDayEndMs = tomorrowStart.timeIntervalSince1970 * 1_000
+        let todayLocalDay = localDayAndMinute(fromEpochSeconds: todayStart.timeIntervalSince1970 + 43_200).localDay
+        if abs(todayLocalDay - (dayRingBase + dayRingHalf)) > 1_024 {
+            dayRingBase = todayLocalDay - dayRingHalf
+            for i in 0..<dayRingSpan { dayRing[i] = nil }
+        }
         return context
     }
 
@@ -299,6 +366,16 @@ enum ShelfFormatting {
         return cachedCalendar.date(byAdding: .day, value: 1, to: start) ?? date.addingTimeInterval(86_400)
     }
 
+    @inline(__always)
+    private static func ensureBounds(for now: Date) {
+        let nowMs = now.timeIntervalSince1970 * 1_000
+        if nowMs >= cachedTodayStartMs && nowMs < cachedDayEndMs {
+            return
+        }
+        _ = dayContext(for: now)
+    }
+
+    @inline(__always)
     static func group(for milliseconds: Double, context: DayContext) -> ShelfGroup {
         if milliseconds >= context.todayStartMs {
             return .today
@@ -306,22 +383,37 @@ enum ShelfFormatting {
         return milliseconds >= context.sixDaysAgoStartMs ? .thisWeek : .earlier
     }
 
+    @inline(__always)
     static func group(for milliseconds: Double, now: Date) -> ShelfGroup {
-        group(for: milliseconds, context: dayContext(for: now))
+        ensureBounds(for: now)
+        if milliseconds >= cachedTodayStartMs {
+            return .today
+        }
+        return milliseconds >= cachedSixDaysAgoStartMs ? .thisWeek : .earlier
     }
 
     /// "Wednesday 9 December" for the capture header.
     static func captureDay(for date: Date = .now) -> String {
-        syncEnvironmentIfNeeded()
-        let p = civilParts(fromEpochSeconds: date.timeIntervalSince1970)
-        return "\(weekdayLong[p.weekday]) \(p.day) \(monthLong[p.month - 1])"
+        _ = observersInstalled
+        let (localDay, _) = localDayAndMinute(fromEpochSeconds: date.timeIntervalSince1970)
+        var wd = (localDay + 4) % 7
+        if wd < 0 { wd += 7 }
+        let z = localDay + 719_468
+        let era = (z >= 0 ? z : z - 146_096) / 146_097
+        let doe = z - era * 146_097
+        let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365
+        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+        let mp = (5 * doy + 2) / 153
+        let d = doy - (153 * mp + 2) / 5 + 1
+        let m = mp + (mp < 10 ? 3 : -9)
+        return "\(weekdayLong[wd]) \(d) \(monthLong[m - 1])"
     }
 
     /// "4:21 pm" with a plain space before am/pm, as on web.
     static func time(for date: Date) -> String {
-        syncEnvironmentIfNeeded()
-        let p = civilParts(fromEpochSeconds: date.timeIntervalSince1970)
-        return formatClock(hour: p.hour, minute: p.minute, lowercase: false)
+        _ = observersInstalled
+        let (_, minuteOfDay) = localDayAndMinute(fromEpochSeconds: date.timeIntervalSince1970)
+        return formatClock(minuteOfDay: minuteOfDay, lowercase: false)
     }
 
     static func plainSpaces(_ text: String) -> String {
@@ -334,49 +426,59 @@ enum ShelfFormatting {
 
     static func captureLine(for milliseconds: Double, now: Date = .now) -> String {
         let context = dayContext(for: now)
-        let p = civilParts(fromEpochSeconds: milliseconds / 1_000)
-        let strings = dayStrings(for: p.localDay, year: p.year, month: p.month, day: p.day, weekday: p.weekday)
+        let (localDay, minuteOfDay) = localDayAndMinute(fromEpochSeconds: milliseconds / 1_000)
+        let entry = dayEntry(for: localDay)
         let day: String
         if group(for: milliseconds, context: context) == .earlier {
-            day = p.year == context.currentYear ? strings.dayMonth : strings.dayMonthYear
+            day = entry.year == context.currentYear ? entry.dayMonth : entry.dayMonthYear
         } else {
-            day = strings.longWeekday
+            day = entry.longWeekday
         }
-        return "\(day) · \(formatClock(hour: p.hour, minute: p.minute, lowercase: true))"
+        return "\(day) · \(formatClock(minuteOfDay: minuteOfDay, lowercase: true))"
     }
 
+    @inline(__always)
     static func ageLabel(
         for milliseconds: Double,
         group: ShelfGroup,
         context: DayContext
     ) -> String {
-        let p = civilParts(fromEpochSeconds: milliseconds / 1_000)
+        let (localDay, minuteOfDay) = localDayAndMinute(fromEpochSeconds: milliseconds / 1_000)
         switch group {
         case .today:
-            return formatClock(hour: p.hour, minute: p.minute, lowercase: true)
+            return formatClock(minuteOfDay: minuteOfDay, lowercase: true)
         case .thisWeek:
-            return weekdayShort[p.weekday]
+            var wd = (localDay + 4) % 7
+            if wd < 0 { wd += 7 }
+            return weekdayShort[wd]
         case .earlier:
-            let strings = dayStrings(for: p.localDay, year: p.year, month: p.month, day: p.day, weekday: p.weekday)
-            return p.year == context.currentYear ? strings.dayMonth : strings.dayMonthYear
+            let entry = dayEntry(for: localDay)
+            return entry.year == context.currentYear ? entry.dayMonth : entry.dayMonthYear
         }
     }
 
+    @inline(__always)
     static func ageLabel(for milliseconds: Double, now: Date = .now) -> String {
-        let context = dayContext(for: now)
-        return ageLabel(
-            for: milliseconds,
-            group: group(for: milliseconds, context: context),
-            context: context
-        )
+        ensureBounds(for: now)
+        let (localDay, minuteOfDay) = localDayAndMinute(fromEpochSeconds: milliseconds / 1_000)
+        if milliseconds >= cachedTodayStartMs {
+            return formatClock(minuteOfDay: minuteOfDay, lowercase: true)
+        }
+        if milliseconds >= cachedSixDaysAgoStartMs {
+            var wd = (localDay + 4) % 7
+            if wd < 0 { wd += 7 }
+            return weekdayShort[wd]
+        }
+        let entry = dayEntry(for: localDay)
+        return entry.year == cachedCurrentYear ? entry.dayMonth : entry.dayMonthYear
     }
 
     /// Calendar day count between `milliseconds` and `now` in local time,
     /// using the pure-integer civil-day calculation.
     static func calendarDays(from milliseconds: Double, to now: Date = .now) -> Int {
-        syncEnvironmentIfNeeded()
-        let startDay = civilParts(fromEpochSeconds: milliseconds / 1_000).localDay
-        let endDay = civilParts(fromEpochSeconds: now.timeIntervalSince1970).localDay
+        _ = observersInstalled
+        let startDay = localDayAndMinute(fromEpochSeconds: milliseconds / 1_000).localDay
+        let endDay = localDayAndMinute(fromEpochSeconds: now.timeIntervalSince1970).localDay
         return endDay - startDay
     }
 }

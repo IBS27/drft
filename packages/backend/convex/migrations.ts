@@ -229,12 +229,14 @@ export const clearPartnerData = internalMutation({
 // carried over. A deployment with nothing to move finishes at once.
 export const backfillFastPaths = internalMutation({
   args: {
-    phase: v.optional(v.union(v.literal("thoughts"), v.literal("connections"))),
+    phase: v.optional(
+      v.union(v.literal("thoughts"), v.literal("connections"), v.literal("notes")),
+    ),
     cursor: v.optional(v.string()),
     batchSize: v.optional(v.number()),
   },
   returns: v.object({
-    phase: v.union(v.literal("thoughts"), v.literal("connections")),
+    phase: v.union(v.literal("thoughts"), v.literal("connections"), v.literal("notes")),
     changed: v.number(),
     done: v.boolean(),
   }),
@@ -247,8 +249,10 @@ export const backfillFastPaths = internalMutation({
     const paging = { cursor: cursor ?? null, numItems };
     const page =
       phase === "thoughts"
-        ? { phase, ...(await ctx.db.query("thoughts").paginate(paging)) }
-        : { phase, ...(await ctx.db.query("connections").paginate(paging)) };
+        ? { phase: "thoughts" as const, ...(await ctx.db.query("thoughts").paginate(paging)) }
+        : phase === "connections"
+          ? { phase: "connections" as const, ...(await ctx.db.query("connections").paginate(paging)) }
+          : { phase: "notes" as const, ...(await ctx.db.query("notes").paginate(paging)) };
 
     let changed = 0;
     if (page.phase === "thoughts") {
@@ -271,7 +275,7 @@ export const backfillFastPaths = internalMutation({
         )
           changed += 1;
       }
-    } else {
+    } else if (page.phase === "connections") {
       for (const connection of page.page) {
         if (connection.userId !== undefined) continue;
         const from = await ctx.db.get(connection.fromId);
@@ -281,6 +285,14 @@ export const backfillFastPaths = internalMutation({
         // it is, without an owner, and stays unshown.
         if (!from || !to || from.userId !== to.userId) continue;
         await ctx.db.patch(connection._id, { userId: from.userId });
+        changed += 1;
+      }
+    } else {
+      for (const note of page.page) {
+        if (note.userId !== undefined) continue;
+        const thought = await ctx.db.get(note.thoughtId);
+        if (!thought) continue;
+        await ctx.db.patch(note._id, { userId: thought.userId });
         changed += 1;
       }
     }
@@ -301,22 +313,31 @@ export const backfillFastPaths = internalMutation({
       });
       return { phase, changed, done: false };
     }
-    await markMigrated(ctx, "connectionOwners");
+    if (phase === "connections") {
+      await markMigrated(ctx, "connectionOwners");
+      await ctx.scheduler.runAfter(0, internal.migrations.backfillFastPaths, {
+        phase: "notes",
+      });
+      return { phase, changed, done: false };
+    }
+    await markMigrated(ctx, "noteOwners");
     return { phase, changed, done: true };
   },
 });
 
-// All three true = the backfill above has finished on this deployment.
+// All four true = the backfill above has finished on this deployment.
 export const fastPathStatus = internalQuery({
   args: {},
   returns: v.object({
     embeddingsMoved: v.boolean(),
     lastReturnedAt: v.boolean(),
     connectionOwners: v.boolean(),
+    noteOwners: v.boolean(),
   }),
   handler: async (ctx) => ({
     embeddingsMoved: await migrated(ctx, "embeddingsMoved"),
     lastReturnedAt: await migrated(ctx, "lastReturnedAt"),
     connectionOwners: await migrated(ctx, "connectionOwners"),
+    noteOwners: await migrated(ctx, "noteOwners"),
   }),
 });

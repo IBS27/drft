@@ -40,8 +40,27 @@ final class CaptureModel {
         self.ownerIDProvider = ownerIDProvider
     }
 
+    static func hasVisibleContent(_ text: String) -> Bool {
+        var sawNonASCII = false
+        if let hit = text.utf8.withContiguousStorageIfAvailable({ buf -> Bool in
+            for i in 0..<buf.count {
+                let b = buf[i]
+                if b > 0x20 && b < 0x7F { return true }
+                if b >= 0x80 {
+                    sawNonASCII = true
+                    return false
+                }
+            }
+            return false
+        }) {
+            if hit { return true }
+            if !sawNonASCII { return false }
+        }
+        return text.contains { !$0.isWhitespace }
+    }
+
     private var hasNonWhitespaceText: Bool {
-        text.contains { !$0.isWhitespace }
+        Self.hasVisibleContent(text)
     }
 
     var canKeep: Bool {
@@ -116,18 +135,22 @@ final class CaptureModel {
 
         let capturedText = text.trimmingCharacters(in: .whitespacesAndNewlines)
         stopDictation()
-        captureQueue.enqueue(
+        let persistTask = captureQueue.enqueue(
             text: capturedText,
             ownerID: ownerIDProvider()
         )
 
         confirmationTask?.cancel()
         phase = .fadingCapture
-        AccessibilityNotification.Announcement("Thought kept").post()
         confirmationTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: .milliseconds(250))
+                // Wait for the off-main disk write to finish before confirming
+                // "Kept" so a crash or kill can never lose a confirmed thought.
+                await persistTask.value
+                try Task.checkCancellation()
                 guard let self else { return }
+                AccessibilityNotification.Announcement("Thought kept").post()
                 phase = .showingConfirmation
 
                 try await Task.sleep(for: .milliseconds(750))

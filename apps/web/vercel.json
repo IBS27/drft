@@ -11,6 +11,7 @@
       "source": "/",
       "missing": [
         { "type": "query", "key": "signin" },
+        { "type": "query", "key": "__clerk_handshake" },
         { "type": "cookie", "key": "__client_uat", "value": "(?!0$).+" }
       ],
       "destination": "/landing.html"

@@ -12,7 +12,7 @@ const STORE = "groups";
 // Moves when the same group would be laid out differently (anything in
 // cluster.ts that changes where dots land): opening at a new version
 // empties the store.
-const VERSION = 2;
+const VERSION = 3;
 
 // Groups already laid out this session, by what they hold, so a change to
 // one group leaves the others exactly as they were. Holds the current map

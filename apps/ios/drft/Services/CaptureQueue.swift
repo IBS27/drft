@@ -123,13 +123,13 @@ private actor CaptureQueueStore {
         return !items.isEmpty
     }
 
-    func enqueue(text: String, ownerID: String?) {
+    func enqueue(id: UUID, text: String, createdAt: Date, ownerID: String?) {
         loadIfNeeded()
         lastSequence += 1
         let item = CaptureQueueItem(
-            id: UUID(),
+            id: id,
             text: text,
-            createdAt: .now,
+            createdAt: createdAt,
             ownerID: ownerID,
             sequence: lastSequence
         )
@@ -416,9 +416,14 @@ final class CaptureQueue {
     )
 
     private var authenticatedUserID: String?
-    /// Fast-path flag: nil until preloaded, false when known empty so resume/network
-    /// events skip UIApplication.beginBackgroundTask and actor hops completely.
+    /// Fast-path flag: true until preloaded empty, false when known empty so
+    /// resume/network events skip background-task and actor hops completely.
     private var mayHavePendingItems: Bool = true
+    /// Number of in-flight off-main `enqueue` writes; serializes rapid taps in
+    /// exact tap order and prevents `preload()` from clearing `mayHavePendingItems`.
+    private var pendingEnqueueCount = 0
+    private var enqueueTailTask: Task<Void, Never>?
+    private var persistBackgroundTasks: [UUID: UIBackgroundTaskIdentifier] = [:]
     private var isFlushing = false
     private var flushAgain = false
     private var retryDelay: Int64 = 1
@@ -439,7 +444,7 @@ final class CaptureQueue {
             let nonEmpty = await store.preload()
             await MainActor.run {
                 guard let self else { return }
-                if !nonEmpty && !self.isFlushing {
+                if !nonEmpty && !self.isFlushing && self.pendingEnqueueCount == 0 {
                     self.mayHavePendingItems = false
                 } else if nonEmpty {
                     self.mayHavePendingItems = true
@@ -452,23 +457,49 @@ final class CaptureQueue {
         startActiveMonitoring()
     }
 
-    func enqueue(text: String, ownerID: String?) {
+    @discardableResult
+    func enqueue(text: String, ownerID: String?) -> Task<Void, Never> {
+        let id = UUID()
+        let createdAt = Date.now
         mayHavePendingItems = true
-        // Persist off-main at userInitiated priority guarded by a background
-        // task so the main thread never stalls on fsync while guaranteeing
-        // durability even if the user immediately backgrounds the app.
-        let bgID = UIApplication.shared.beginBackgroundTask(withName: "Capture persist")
-        Task(priority: .userInitiated) { [weak self, store] in
-            await store.enqueue(text: text, ownerID: ownerID)
+        pendingEnqueueCount += 1
+
+        // Persist off-main at userInitiated priority, chained onto `enqueueTailTask`
+        // so rapid back-to-back captures always persist in strict tap order.
+        // Callers await the returned task before confirming "Kept" so a thought is
+        // durably on disk before the user ever sees confirmation.
+        let bgID = UIApplication.shared.beginBackgroundTask(withName: "Capture persist") { [weak self] in
+            self?.endPersistBackgroundTask(id: id)
+        }
+        if bgID != .invalid {
+            persistBackgroundTasks[id] = bgID
+        }
+        let previousTask = enqueueTailTask
+        let persistTask = Task(priority: .userInitiated) { [store] in
+            await previousTask?.value
+            await store.enqueue(id: id, text: text, createdAt: createdAt, ownerID: ownerID)
+        }
+        enqueueTailTask = persistTask
+        Task(priority: .userInitiated) { [weak self] in
+            await persistTask.value
             await MainActor.run {
-                if bgID != .invalid {
-                    UIApplication.shared.endBackgroundTask(bgID)
-                }
+                guard let self else { return }
+                self.endPersistBackgroundTask(id: id)
+                self.pendingEnqueueCount = max(0, self.pendingEnqueueCount - 1)
+                self.mayHavePendingItems = true
                 Task { [weak self] in
                     await self?.flush()
                 }
             }
         }
+        return persistTask
+    }
+
+    private func endPersistBackgroundTask(id: UUID) {
+        guard let bgID = persistBackgroundTasks.removeValue(forKey: id),
+              bgID != .invalid
+        else { return }
+        UIApplication.shared.endBackgroundTask(bgID)
     }
 
     /// Drops every unsent capture of a deleted account.
@@ -544,7 +575,8 @@ final class CaptureQueue {
             }
         } while flushAgain
 
-        mayHavePendingItems = await store.hasItems()
+        let storeHasItems = await store.hasItems()
+        mayHavePendingItems = pendingEnqueueCount > 0 || storeHasItems
         retryDelay = 1
     }
 
