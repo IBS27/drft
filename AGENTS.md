@@ -48,6 +48,16 @@ Account deletion (`convex/account.ts`, settings on web and iOS) needs `CLERK_SEC
 
 Web auth: only Clerk decides that nobody is signed in. Convex not carrying the session is "connecting", never signed-out — the shell stays open and `features/auth/ConvexClerkProvider` (used instead of `convex/react-clerk`, which signs the tab out of Convex for good on one failed token fetch) keeps fetching a token and hands the session back. To explain a tab that lost its session, read the last auth events it kept: `JSON.parse(localStorage.getItem("drft:auth-log"))` (events and connection state only — no tokens, ids or thoughts).
 
+## Compute budget
+
+Agents share one Linux host (16 cores, 30 GiB) with many other threads, and it has run out of memory before: systemd-oomd kills whole agent sessions, the kernel kills headless Chrome. Spend accordingly.
+
+- Check in proportion to the edit. `bun run lint` takes a fraction of a second — run it freely. `bun run typecheck` re-checks the whole app (about 10 s, 480 MB): run it once per batch of edits, not after each one. Run tests for what changed, once, before committing.
+- At most two heavy processes at a time (typecheck, build, test run, headless Chrome, a subagent). Run checks one after another, not side by side. For builds, `NODE_OPTIONS=--max-old-space-size=2048`.
+- Never wait with a bare `sleep`. Wait on the condition (a port answering, a file appearing, a process exiting) with a deadline, and say so when the deadline passes.
+- Nothing outlives the command that needed it. Start dev servers and headless Chrome under `timeout`, stop them before finishing, and confirm nothing is left listening. One headless Chrome at a time, closed after each capture.
+- `bun install` only when `node_modules` is missing or the lockfile changed.
+
 ## Production deployment
 
 - Convex production is `optimistic-stork-701` (`https://optimistic-stork-701.convex.cloud`). Set its required env with `bunx convex env set --prod ...`, then deploy from `packages/backend` with `bunx convex deploy`; never set `SEED_ALLOWED` in production. Production data is separate from development and must not be migrated implicitly.
