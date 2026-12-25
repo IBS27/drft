@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
+import { restartFeed } from "./collectionFeed";
 import { markReturned, returnNoLaterThan } from "./resurfacing";
 
 // Dev-only. Seeding plants the design doc's sample fragments (aged across
@@ -62,6 +63,7 @@ export const run = internalMutation({
         text,
         createdAt: Date.now() - daysAgo * DAY - 3_600_000,
         status: "open",
+        changedAt: Date.now(),
       });
       // Real enrichment, same as a capture (needs OPENAI_API_KEY set, and
       // connections allowed for this user — enrich no-ops otherwise).
@@ -161,6 +163,8 @@ export const clear = internalMutation({
     for (const n of await ctx.db.query("notes").collect()) {
       if (sampleIds.has(n.thoughtId)) await ctx.db.delete(n._id);
     }
+    const losing = thoughts.filter((t) => sampleIds.has(t._id)).map((t) => t.userId);
+    for (const userId of new Set(losing)) await restartFeed(ctx, userId);
     let removed = 0;
     for (const id of sampleIds) {
       await ctx.db.delete(id);

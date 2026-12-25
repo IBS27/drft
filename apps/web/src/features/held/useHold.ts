@@ -3,6 +3,7 @@ import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import type { OptimisticLocalStore } from "convex/browser";
 import { useMutation } from "convex/react";
 import { useCallback, useEffect, useRef } from "react";
+import { showHeld } from "../thoughts/localChanges";
 import { clearHoldNotice, showHoldNotice } from "./holdNotice";
 
 // Same cut the server makes for a card's notes excerpt.
@@ -16,15 +17,7 @@ function applyHold(
   thoughtId: Id<"thoughts">,
   heldAt: number | undefined,
 ) {
-  for (const { args, value } of store.getAllQueries(api.thoughts.collection)) {
-    if (!value) continue;
-    store.setQuery(api.thoughts.collection, args, {
-      ...value,
-      thoughts: value.thoughts.map((t) =>
-        t._id === thoughtId ? { ...t, heldAt } : t,
-      ),
-    });
-  }
+  showHeld(store, thoughtId, heldAt);
 
   const viewArgs = { thoughtId, includeNotes: false };
   const view =

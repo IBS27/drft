@@ -8,6 +8,7 @@ import type { QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { isAccountDeleting } from "./account";
+import { feedEpoch } from "./collectionFeed";
 import { allowsAiConnections } from "./consent";
 import { migrated } from "./migrationState";
 import { returnNoLaterThan } from "./resurfacing";
@@ -25,6 +26,8 @@ const GRAPH_OVERFLOW_GET_LIMIT = 500;
 // only the ≤ 200 held thoughts' notes.
 const HELD_NOTES_FAST_LIMIT = 400;
 const COLLECTION_LIMIT = 500;
+// More changes than this and a tab is better off with a snapshot.
+const CHANGES_LIMIT = 200;
 const PREVIEW_LIMIT = 160;
 const NOTES_LIMIT = 20_000;
 const HELD_LIMIT = 200;
@@ -158,6 +161,7 @@ export const capture = mutation({
       text: trimmed,
       createdAt,
       status: "open",
+      changedAt: now,
       ...(clientId !== undefined ? { clientId } : {}),
     });
     // A thought that waited on the device may already be old enough to
@@ -174,6 +178,8 @@ export const capture = mutation({
 // The collection: open thoughts, newest first. `date` is the client's local
 // YYYY-MM-DD — the server has no timezone, so "today" is the client's to
 // define; it selects today's resurfaced thought, if any.
+// The whole of it, every time any of it changes: iOS, and web tabs from
+// before `snapshot` and `changes` below, which say the same thing in parts.
 export const collection = query({
   args: { date: v.string() },
   returns: v.object({
@@ -216,6 +222,116 @@ export const collection = query({
     return { thoughts, resurfacedId };
   },
 });
+
+// The collection for a tab that will follow it with `changes`: fetched once,
+// then kept on the device. Null when the connection isn't carrying `owner`'s
+// session, so one account's rows can't be filed under another's while a
+// browser switches between them.
+export const snapshot = query({
+  args: { owner: v.string(), date: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      // The newest `changedAt` there is, and the epoch it belongs to.
+      at: v.number(),
+      epoch: v.number(),
+      thoughts: v.array(collectionRowValidator),
+      // Whether older open thoughts may lie past the last row.
+      more: v.boolean(),
+      today: v.union(v.null(), collectionRowValidator),
+    }),
+  ),
+  handler: async (ctx, { owner, date }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity?.subject !== owner) return null;
+    const [epoch, newest, open, today] = await Promise.all([
+      feedEpoch(ctx, owner),
+      ctx.db
+        .query("thoughts")
+        .withIndex("by_user_changedAt", (q) => q.eq("userId", owner))
+        .order("desc")
+        .first(),
+      ctx.db
+        .query("thoughts")
+        .withIndex("by_user_status", (q) =>
+          q.eq("userId", owner).eq("status", "open"),
+        )
+        .order("desc")
+        .take(COLLECTION_LIMIT),
+      returnedOn(ctx, owner, date),
+    ]);
+    return {
+      at: newest?.changedAt ?? 0,
+      epoch,
+      thoughts: open.map(collectionRow),
+      more: open.length === COLLECTION_LIMIT,
+      today,
+    };
+  },
+});
+
+// Every collection row that changed after `since`: the ones still open as
+// they are now, and the ids of those that aren't. `behind` means the
+// difference can't be told and only a new snapshot will do. `today` is the
+// day's returned thought, always whole: it may be older than any row the
+// tab holds.
+export const changes = query({
+  args: {
+    owner: v.string(),
+    epoch: v.number(),
+    since: v.number(),
+    date: v.string(),
+  },
+  returns: v.union(
+    v.null(),
+    v.object({
+      at: v.number(),
+      behind: v.boolean(),
+      rows: v.array(collectionRowValidator),
+      gone: v.array(v.id("thoughts")),
+      today: v.union(v.null(), collectionRowValidator),
+    }),
+  ),
+  handler: async (ctx, { owner, epoch, since, date }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity?.subject !== owner) return null;
+    const [current, changed, today] = await Promise.all([
+      feedEpoch(ctx, owner),
+      ctx.db
+        .query("thoughts")
+        .withIndex("by_user_changedAt", (q) =>
+          q.eq("userId", owner).gt("changedAt", since),
+        )
+        .take(CHANGES_LIMIT + 1),
+      returnedOn(ctx, owner, date),
+    ]);
+    const at = changed[changed.length - 1]?.changedAt ?? 0;
+    // `since` lies before a change the tab has seen. If nothing follows it,
+    // it never came from here.
+    const unknown = since > 0 && changed.length === 0;
+    if (epoch !== current || unknown || changed.length > CHANGES_LIMIT)
+      return { at, behind: true, rows: [], gone: [], today };
+    return {
+      at,
+      behind: false,
+      rows: changed.filter((t) => t.status === "open").map(collectionRow),
+      gone: changed.filter((t) => t.status !== "open").map((t) => t._id),
+      today,
+    };
+  },
+});
+
+// The thought that came back on `date`, unless it has been set down since.
+async function returnedOn(ctx: QueryCtx, userId: string, date: string) {
+  const returned = await ctx.db
+    .query("resurfacings")
+    .withIndex("by_user_date", (q) => q.eq("userId", userId).eq("date", date))
+    .first();
+  const thought = returned && (await ctx.db.get(returned.thoughtId));
+  return thought?.userId === userId && thought.status === "open"
+    ? collectionRow(thought)
+    : null;
+}
 
 // Every thought and every live resonance, page by page, for the desktop
 // connections field. A link is returned with its source thought, so walking
@@ -535,6 +651,7 @@ export const rest = mutation({
       restedAt: Date.now(),
       restingNote: trimmed || undefined,
       heldAt: undefined,
+      changedAt: Date.now(),
     });
   },
 });
@@ -550,6 +667,7 @@ export const wake = mutation({
       status: "open",
       restedAt: undefined,
       restingNote: undefined,
+      changedAt: Date.now(),
     });
     // Back in the rotation, perhaps long since due: let the return loop
     // know it has something to consider sooner than it planned.
@@ -738,7 +856,10 @@ export const hold = mutation({
       since !== undefined && since >= thought.createdAt && since <= now
         ? since
         : now;
-    await ctx.db.patch(thoughtId, { heldAt });
+    await ctx.db.patch(thoughtId, {
+      heldAt,
+      changedAt: Date.now(),
+    });
   },
 });
 
@@ -749,7 +870,10 @@ export const letGo = mutation({
     const thought = await ownedThought(ctx, thoughtId);
     if (!thought) throw new Error("Not found");
     if (thought.heldAt === undefined) return;
-    await ctx.db.patch(thoughtId, { heldAt: undefined });
+    await ctx.db.patch(thoughtId, {
+      heldAt: undefined,
+      changedAt: Date.now(),
+    });
   },
 });
 

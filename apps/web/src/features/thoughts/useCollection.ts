@@ -1,17 +1,16 @@
-import { api } from "@drft/backend/convex/_generated/api";
-import { useConvexAuth, useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
-import { useEffect, useMemo } from "react";
+import { useConvex, useConvexAuth, type ConvexReactClient } from "convex/react";
+import { useEffect, useSyncExternalStore } from "react";
+import { parseKept, type Collection } from "./collectionFeed";
+import { CollectionStore } from "./collectionStore";
 import { readCached, useCacheOwner, writeCached } from "./useCachedQuery";
 
-export type Collection = FunctionReturnType<typeof api.thoughts.collection>;
+export type { Collection };
 
 // The collection is asked for by day (the day decides which thought is back
 // today), but it is remembered under one name: the rows are the same rows
 // tomorrow, and the first visit of a day — the one the morning email
 // brings — should open on them rather than on placeholders.
 const NAME = "collection";
-type Kept = { date: string; answer: Collection };
 
 // Defer reclaiming legacy per-day cache keys until the browser is idle so
 // module evaluation never synchronously scans localStorage on cold boot.
@@ -39,35 +38,57 @@ function scheduleLegacyCleanup() {
   }
 }
 
-// Keep last written tuple so multiple mounted callers (Rail + Collection)
-// don't allocate and schedule duplicate writes for the exact same live push.
-let lastKeptKey = "";
-let lastKeptAnswer: Collection | undefined;
+// The one collection on screen, shared by everything that shows it.
+let current: { key: string; client: ConvexReactClient; store: CollectionStore } | undefined;
 
-export function useCollection(date: string): Collection | undefined {
+function storeFor(client: ConvexReactClient, owner: string, date: string): CollectionStore {
+  const key = `${owner}:${date}`;
+  if (current?.key !== key || current.client !== client) {
+    const kept = parseKept(readCached<unknown>(owner, NAME));
+    current = {
+      key,
+      client,
+      store: new CollectionStore(client, owner, date, kept, (next) =>
+        writeCached(owner, NAME, next),
+      ),
+    };
+  }
+  return current.store;
+}
+
+/** On sign-out: the rows in memory go with the ones in storage. */
+export function forgetCollection(): void {
+  current = undefined;
+}
+
+const idle = () => () => {};
+const nothing = () => undefined;
+
+function useCollectionStore(date: string, wanted: boolean) {
+  const client = useConvex();
   const { isAuthenticated } = useConvexAuth();
   const { readAs, writeAs } = useCacheOwner();
-  const live = useQuery(
-    api.thoughts.collection,
-    isAuthenticated ? { date } : "skip",
+  const store = wanted && readAs ? storeFor(client, readAs, date) : undefined;
+  // Remembered rows may paint before Clerk has loaded; only the user it
+  // names is followed.
+  return { store, live: isAuthenticated && writeAs === readAs };
+}
+
+export function useCollection(date: string): Collection | undefined {
+  const { store, live } = useCollectionStore(date, true);
+  useEffect(scheduleLegacyCleanup, []);
+  return useSyncExternalStore(
+    store && live ? store.subscribe : idle,
+    store ? store.getView : nothing,
   );
-  // Skip reading/parsing localStorage when live data is already available.
-  const cached = useMemo(() => {
-    if (live !== undefined || !readAs) return undefined;
-    const kept = readCached<Kept>(readAs, NAME);
-    if (!kept) return undefined;
-    return kept.date === date
-      ? kept.answer
-      : { ...kept.answer, resurfacedId: null };
-  }, [live, readAs, date]);
-  useEffect(() => {
-    scheduleLegacyCleanup();
-    if (live === undefined || !writeAs) return;
-    const key = `${writeAs}:${date}`;
-    if (key === lastKeptKey && live === lastKeptAnswer) return;
-    lastKeptKey = key;
-    lastKeptAnswer = live;
-    writeCached(writeAs, NAME, { date, answer: live } satisfies Kept);
-  }, [live, date, writeAs]);
-  return live !== undefined ? live : cached;
+}
+
+// Which thought is back today, for whoever can't use a remembered answer:
+// undefined until the server has said.
+export function useReturnedId(date: string, wanted: boolean) {
+  const { store, live } = useCollectionStore(date, wanted);
+  return useSyncExternalStore(
+    store && live ? store.subscribe : idle,
+    store && live ? store.getReturnedId : nothing,
+  );
 }
