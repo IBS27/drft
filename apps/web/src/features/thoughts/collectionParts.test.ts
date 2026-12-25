@@ -11,7 +11,16 @@ import { convexToJson } from "convex/values";
 import type { Value } from "convex/values";
 import { describe, expect, it } from "vitest";
 import { applyHold } from "../held/useHold";
-import { collectionArgs, insertCaptured, mergeCollection } from "./collectionParts";
+import {
+  collectionArgs,
+  collectionQueries,
+  insertCaptured,
+  mergeCollection,
+  resolveCollection,
+  subscribeToMode,
+  watchWholeFromNowOn,
+  watchesWhole,
+} from "./collectionParts";
 import type { Collection } from "./collectionParts";
 import { orderRows } from "./format";
 import type { Today } from "./useToday";
@@ -79,6 +88,7 @@ describe("collectionArgs", () => {
     expect(collectionArgs(today)).toEqual({
       head: { date: "2026-11-02", since: today.dayStart },
       tail: { date: "2026-11-02", before: today.dayStart },
+      whole: { date: "2026-11-02" },
     });
   });
 
@@ -214,6 +224,125 @@ describe("insertCaptured", () => {
     expect(store.getQuery(api.thoughts.collection, collectionArgs(tomorrow).head)).toBeUndefined();
   });
 
+});
+
+describe("a backend from before the cut", () => {
+  const refusal = new Error(
+    "ArgumentValidationError: Object contains extra field `since` that is not in the validator.",
+  );
+
+  it("subscribes to the halves, or to the whole query, never both", () => {
+    const { head, tail, whole } = collectionArgs(today);
+    expect(collectionQueries(today, false)).toEqual({
+      head: { query: api.thoughts.collection, args: head },
+      tail: { query: api.thoughts.collection, args: tail },
+    });
+    expect(collectionQueries(today, true)).toEqual({
+      whole: { query: api.thoughts.collection, args: whole },
+    });
+  });
+
+  it("joins the halves while both answer", () => {
+    const head = part(headRows());
+    const tail = part(tailRows(), "t1");
+    expect(resolveCollection({}, false)).toEqual({ live: undefined, refused: false });
+    expect(resolveCollection({ head }, false)).toEqual({ live: undefined, refused: false });
+    const both = resolveCollection({ head, tail }, false);
+    expect(both.refused).toBe(false);
+    expect(both.live).toBe(mergeCollection(head, tail));
+  });
+
+  it("asks for the whole query when either half is refused, and shows nothing live meanwhile", () => {
+    const head = part(headRows());
+    const tail = part(tailRows(), "t1");
+    const refused = { live: undefined, refused: true };
+    // Refused before anything arrived, in either order.
+    expect(resolveCollection({ head: refusal }, false)).toEqual(refused);
+    expect(resolveCollection({ tail: refusal }, false)).toEqual(refused);
+    expect(resolveCollection({ head: refusal, tail: refusal }, false)).toEqual(refused);
+    // One half answered, the other refused: still never half a list.
+    expect(resolveCollection({ head, tail: refusal }, false)).toEqual(refused);
+    expect(resolveCollection({ head: refusal, tail }, false)).toEqual(refused);
+  });
+
+  it("falls back when a half fails after both had answered", () => {
+    const head = part(headRows());
+    const tail = part(tailRows(), "t1");
+    expect(resolveCollection({ head, tail }, false).live?.thoughts).toHaveLength(5);
+    expect(resolveCollection({ head: refusal, tail }, false)).toEqual({
+      live: undefined,
+      refused: true,
+    });
+  });
+
+  it("uses the whole query's answer unchanged once watching whole", () => {
+    const whole = part([...headRows(), ...tailRows()], "t1");
+    expect(resolveCollection({}, true)).toEqual({ live: undefined, refused: false });
+    expect(resolveCollection({ whole }, true).live).toBe(whole);
+    // Leftover answers from the halves are not looked at.
+    expect(resolveCollection({ whole, head: refusal, tail: refusal }, true)).toEqual({
+      live: whole,
+      refused: false,
+    });
+  });
+
+  it("throws when the whole query itself fails, as useQuery always did", () => {
+    const broken = new Error("Server Error");
+    expect(() => resolveCollection({ whole: broken }, true)).toThrow(broken);
+  });
+
+  it("puts the kept thought in the whole query when that is what is subscribed", () => {
+    const store = new Store();
+    const { head, tail, whole } = collectionArgs(today);
+    const before = part([...headRows(), ...tailRows()], "t1");
+    store.setQuery(api.thoughts.collection, whole, before);
+    insertCaptured(store, today, "kept against an old backend", today.dayStart + 11 * 3_600_000);
+    const after = store.getQuery(api.thoughts.collection, whole)!;
+    expect(after.thoughts.map((t) => t.preview)).toEqual([
+      "kept against an old backend",
+      "h2",
+      "h1",
+      "t3",
+      "t2",
+      "t1",
+    ]);
+    expect(after.resurfacedId).toBe("t1");
+    expect(store.getQuery(api.thoughts.collection, head)).toBeUndefined();
+    expect(store.getQuery(api.thoughts.collection, tail)).toBeUndefined();
+    // And a hold reaches the row there too.
+    applyHold(store, "t2" as Id<"thoughts">, 333);
+    expect(
+      store.getQuery(api.thoughts.collection, whole)?.thoughts.find((t) => t._id === "t2")?.heldAt,
+    ).toBe(333);
+  });
+
+  it("writes one row, to the head, when both happen to be in the store", () => {
+    const store = new Store();
+    const { head, whole } = collectionArgs(today);
+    const wholeValue = part([...headRows(), ...tailRows()]);
+    store.setQuery(api.thoughts.collection, head, part(headRows()));
+    store.setQuery(api.thoughts.collection, whole, wholeValue);
+    insertCaptured(store, today, "once", today.dayStart + 1);
+    expect(store.getQuery(api.thoughts.collection, head)?.thoughts).toHaveLength(3);
+    expect(store.getQuery(api.thoughts.collection, whole)).toBe(wholeValue);
+  });
+
+  // Last: the switch is for the life of the page, so nothing turns it back.
+  it("remembers the fallback for the session and tells every reader once", () => {
+    let told = 0;
+    const stop = subscribeToMode(() => {
+      told += 1;
+    });
+    expect(watchesWhole()).toBe(false);
+    watchWholeFromNowOn();
+    expect(watchesWhole()).toBe(true);
+    expect(told).toBe(1);
+    // A second refusal (the other reader's, the other half's) changes nothing.
+    watchWholeFromNowOn();
+    expect(watchesWhole()).toBe(true);
+    expect(told).toBe(1);
+    stop();
+  });
 });
 
 describe("applyHold", () => {

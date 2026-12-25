@@ -192,7 +192,8 @@ export const capture = mutation({
 // in exactly one of them (it only wakes the tail, as one query always did).
 //
 // Without either, the query is what it always was: iOS and web tabs from
-// before the split call it that way.
+// before the split call it that way, and so does the web when it meets a
+// backend from before the split (collectionParts.ts).
 export const collection = query({
   args: {
     date: v.string(),
@@ -254,11 +255,26 @@ export const collection = query({
       const pinned = await ctx.db.get(today.thoughtId);
       if (pinned?.userId === userId && pinned.status === "open") {
         resurfacedId = pinned._id;
-        // A thought from after the cut is the head's row to carry (only a
-        // client whose midnight is days off can ask for that); carrying it
-        // here too would show it twice.
-        if (before === undefined || pinned.createdAt < before)
-          thoughts.push(collectionRow(pinned));
+        // A thought from after the cut is the head's row to carry, and
+        // carrying it here too would show it twice. Only a client whose
+        // midnight is days off can ask for that, so it is worth reading
+        // the head's page to be sure: if the head is over its limit and
+        // has cut the thought off, it is carried here after all.
+        let carried = false;
+        if (before !== undefined && pinned.createdAt >= before) {
+          const headPage = await ctx.db
+            .query("thoughts")
+            .withIndex("by_user_status", (q) =>
+              q
+                .eq("userId", userId)
+                .eq("status", "open")
+                .gte("createdAt", before),
+            )
+            .order("desc")
+            .take(COLLECTION_LIMIT);
+          carried = headPage.some((t) => t._id === pinned._id);
+        }
+        if (!carried) thoughts.push(collectionRow(pinned));
       }
     }
     return { thoughts, resurfacedId };

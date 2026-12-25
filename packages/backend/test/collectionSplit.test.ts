@@ -322,6 +322,49 @@ describe("collection, head and tail", () => {
     expect(tailAnswer.value.thoughts).toHaveLength(4);
   });
 
+  it("pins a returned thought the head has cut off: carried by the tail, once", async () => {
+    const t = convexTest(schema, modules);
+    // A client whose midnight is far in the past: more than a page of
+    // thoughts after its cut, and the day's returned thought among them.
+    const { oldIds } = await seed(t, 5, 0);
+    const after = await t.run(async (ctx) => {
+      const made: Id<"thoughts">[] = [];
+      for (let i = 0; i < LIMIT + 20; i++)
+        made.push(
+          await ctx.db.insert("thoughts", {
+            userId: A,
+            text: `after the cut ${i}`,
+            createdAt: DAY_START + i * 1_000,
+            status: "open",
+          }),
+        );
+      return made;
+    });
+    const joinedFor = async (returned: Id<"thoughts">) => {
+      await t.run(async (ctx) => {
+        for (const row of await ctx.db.query("resurfacings").collect())
+          await ctx.db.delete(row._id);
+        await ctx.db.insert("resurfacings", { userId: A, thoughtId: returned, date: DATE });
+      });
+      const headAnswer = await measure(t, head);
+      const tailAnswer = await measure(t, tail);
+      expect(tailAnswer.value.resurfacedId).toBe(returned);
+      const joined = [...headAnswer.value.thoughts, ...tailAnswer.value.thoughts];
+      expect(new Set(ids(joined)).size).toBe(joined.length);
+      expect(ids(joined).filter((id) => id === returned)).toHaveLength(1);
+      return { headAnswer, tailAnswer };
+    };
+
+    // Oldest after the cut: off the head's page of 500, so the tail has it.
+    const cutOff = await joinedFor(after[0]);
+    expect(ids(cutOff.headAnswer.value.thoughts)).not.toContain(after[0]);
+    expect(ids(cutOff.tailAnswer.value.thoughts)).toEqual([...oldIds, after[0]]);
+    // Newest after the cut: on the head's page, so the tail leaves it there.
+    const onPage = await joinedFor(after[LIMIT + 19]);
+    expect(ids(onPage.headAnswer.value.thoughts)).toContain(after[LIMIT + 19]);
+    expect(ids(onPage.tailAnswer.value.thoughts)).toEqual(oldIds);
+  });
+
   it("leaves resting thoughts and other people's out of both halves", async () => {
     const t = convexTest(schema, modules);
     const { oldIds, todayIds } = await seed(t, 3, 2);

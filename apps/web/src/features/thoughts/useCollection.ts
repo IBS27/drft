@@ -1,7 +1,12 @@
-import { api } from "@drft/backend/convex/_generated/api";
-import { useConvexAuth, useQuery } from "convex/react";
-import { useEffect, useMemo } from "react";
-import { collectionArgs, mergeCollection } from "./collectionParts";
+import { useConvexAuth, useQueries } from "convex/react";
+import { useEffect, useMemo, useSyncExternalStore } from "react";
+import {
+  collectionQueries,
+  resolveCollection,
+  subscribeToMode,
+  watchWholeFromNowOn,
+  watchesWhole,
+} from "./collectionParts";
 import type { Collection } from "./collectionParts";
 import { readCached, useCacheOwner, writeCached } from "./useCachedQuery";
 import type { Today } from "./useToday";
@@ -46,25 +51,40 @@ function scheduleLegacyCleanup() {
 let lastKeptKey = "";
 let lastKeptAnswer: Collection | undefined;
 
-// The collection, watched as two queries cut at local midnight so that a
-// capture brings back today's few rows instead of all of them
-// (collectionParts.ts), and handed on as the one list it has always been.
-// Until both have answered — first load, a reconnect, the re-keying at
-// midnight — it is the remembered copy, exactly as when it was one query.
+const NOTHING = {};
+
+// The collection as the server has it now, or undefined while it is on its
+// way. Watched as two queries cut at local midnight so that a capture
+// brings back today's few rows instead of all of them, and handed on as
+// the one list it has always been; against a backend that doesn't know the
+// cut yet, watched whole instead (collectionParts.ts). Every reader goes
+// through here, so they all hold the same subscriptions.
+export function useLiveCollection(
+  today: Today,
+  enabled: boolean,
+): Collection | undefined {
+  const whole = useSyncExternalStore(subscribeToMode, watchesWhole, watchesWhole);
+  const queries = useMemo(
+    () => (enabled ? collectionQueries(today, whole) : NOTHING),
+    [enabled, today, whole],
+  );
+  const answers: Record<string, Collection | Error | undefined> =
+    useQueries(queries);
+  const { live, refused } = resolveCollection(answers, whole);
+  useEffect(() => {
+    if (refused) watchWholeFromNowOn();
+  }, [refused]);
+  return live;
+}
+
+// The collection for the screens. Until the live one has answered in full
+// — first load, a reconnect, the re-keying at midnight — it is the
+// remembered copy, exactly as when it was one query.
 export function useCollection(today: Today): Collection | undefined {
   const { date } = today;
   const { isAuthenticated } = useConvexAuth();
   const { readAs, writeAs } = useCacheOwner();
-  const args = useMemo(() => collectionArgs(today), [today]);
-  const head = useQuery(
-    api.thoughts.collection,
-    isAuthenticated ? args.head : "skip",
-  );
-  const tail = useQuery(
-    api.thoughts.collection,
-    isAuthenticated ? args.tail : "skip",
-  );
-  const live = mergeCollection(head, tail);
+  const live = useLiveCollection(today, isAuthenticated);
   // Skip reading/parsing localStorage when live data is already available.
   const cached = useMemo(() => {
     if (live !== undefined || !readAs) return undefined;
