@@ -26,7 +26,7 @@ import { Wordmark } from "../ui/Wordmark";
 import { ageLabel, clip, orderRows, type Group, GROUP_LABEL } from "./format";
 import { useCachedQuery } from "./useCachedQuery";
 import { useCollection } from "./useCollection";
-import { useThoughtPrewarm } from "./useThoughtPrewarm";
+import { useThoughtPrewarm, type HoverEvent, type ThoughtPrewarm } from "./useThoughtPrewarm";
 import { useToday } from "./useToday";
 
 type ThoughtSearch = { from?: "held" };
@@ -113,9 +113,10 @@ export const Rail = memo(function Rail() {
   const activeRef = useRef(activeId);
   activeRef.current = activeId;
   const prepareNavigation = useCallback(
-    (thoughtId: Id<"thoughts">) => {
+    (thoughtId: Id<"thoughts">, hover?: HoverEvent) => {
+      // The open thought is already subscribed, so keeping it warm is free.
       if (activeRef.current) prewarm(activeRef.current);
-      prewarm(thoughtId);
+      prewarm(thoughtId, hover);
     },
     [prewarm],
   );
@@ -465,7 +466,7 @@ const BackToday = memo(function BackToday({
   preview: string;
   heldAt?: number;
   active: boolean;
-  prewarm: (thoughtId: Id<"thoughts">) => void;
+  prewarm: ThoughtPrewarm;
   search: ThoughtSearch;
 }) {
   return (
@@ -476,7 +477,7 @@ const BackToday = memo(function BackToday({
       data-hold-id={id}
       data-held-at={heldAt ?? ""}
       data-hold-notice=""
-      onPointerEnter={() => prewarm(id)}
+      onPointerEnter={(e) => prewarm(id, e)}
       onPointerDown={() => prewarm(id)}
       onFocus={() => prewarm(id)}
       aria-current={active ? "page" : undefined}
@@ -508,7 +509,7 @@ const RailRow = memo(function RailRow({
   preview: string;
   time: string;
   active: boolean;
-  prewarm: (thoughtId: Id<"thoughts">) => void;
+  prewarm: ThoughtPrewarm;
   search: ThoughtSearch;
   heldAt?: number;
   toggleHold?: ToggleHold;
@@ -519,7 +520,7 @@ const RailRow = memo(function RailRow({
       to="/thought/$thoughtId"
       params={{ thoughtId: id }}
       search={search}
-      onPointerEnter={() => prewarm(id)}
+      onPointerEnter={(e) => prewarm(id, e)}
       onPointerDown={() => prewarm(id)}
       onFocus={() => prewarm(id)}
       aria-current={active ? "page" : undefined}
