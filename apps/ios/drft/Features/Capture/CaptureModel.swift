@@ -17,6 +17,12 @@ final class CaptureModel {
             if isListening, !isApplyingTranscript, text != oldValue {
                 stopDictation()
             }
+            // The field is emptied the moment a thought is kept, so words
+            // that arrive while the confirmation plays are the next thought:
+            // give the field back at once rather than finish the animation.
+            if phase != .editing, !text.isEmpty {
+                resumeEditing()
+            }
         }
     }
     private(set) var isListening = false
@@ -130,6 +136,13 @@ final class CaptureModel {
         }
     }
 
+    /// Ends the confirmation early and hands the field back.
+    private func resumeEditing() {
+        confirmationTask?.cancel()
+        confirmationTask = nil
+        phase = .editing
+    }
+
     func keep() {
         guard canKeep else { return }
 
@@ -142,6 +155,16 @@ final class CaptureModel {
 
         confirmationTask?.cancel()
         phase = .fadingCapture
+        // The words are the queue's now. Emptying the field here, not when
+        // the confirmation ends, is what lets the next thought start during
+        // it: the keyboard never left, and nothing typed is thrown away.
+        text = ""
+        // Said once the thought is on disk, whether or not the confirmation
+        // is cut short by the next thought.
+        Task {
+            await persistTask.value
+            AccessibilityNotification.Announcement("Thought kept").post()
+        }
         confirmationTask = Task { [weak self] in
             do {
                 try await Task.sleep(for: .milliseconds(250))
@@ -150,14 +173,12 @@ final class CaptureModel {
                 await persistTask.value
                 try Task.checkCancellation()
                 guard let self else { return }
-                AccessibilityNotification.Announcement("Thought kept").post()
                 phase = .showingConfirmation
 
                 try await Task.sleep(for: .milliseconds(750))
                 phase = .fadingConfirmation
 
                 try await Task.sleep(for: .milliseconds(250))
-                text = ""
                 phase = .editing
                 focusRequest += 1
                 confirmationTask = nil
