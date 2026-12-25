@@ -4,6 +4,7 @@ import { openSearch } from "../features/search/openSearch";
 import { CaptureField } from "../features/thoughts/CaptureField";
 import { ageLabel, orderRows, GROUP_LABEL } from "../features/thoughts/format";
 import { useCollection } from "../features/thoughts/useCollection";
+import { useThoughtLink } from "../features/thoughts/useThoughtLink";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
 import { useToday } from "../features/thoughts/useToday";
 import {
@@ -192,13 +193,12 @@ const ThoughtRow = memo(function ThoughtRow({
   divided: boolean;
   prewarm: (thoughtId: Id<"thoughts">) => void;
 }) {
+  // A plain anchor, not the router's Link, so opening a thought does not
+  // re-render every row of the list on the way out (see useThoughtLink).
+  const link = useThoughtLink(id, prewarm);
   return (
-    <Link
-      to="/thought/$thoughtId"
-      params={{ thoughtId: id }}
-      onPointerEnter={() => prewarm(id)}
-      onPointerDown={() => prewarm(id)}
-      onFocus={() => prewarm(id)}
+    <a
+      {...link}
       className={`cv-row flex items-baseline gap-5 rounded-card px-4 py-3.5 text-[16px] text-ink transition-colors hover:bg-tint [--inset:16px] ${
         divided ? "divided" : ""
       }`}
@@ -210,6 +210,6 @@ const ThoughtRow = memo(function ThoughtRow({
         )}
         {time}
       </span>
-    </Link>
+    </a>
   );
 });
