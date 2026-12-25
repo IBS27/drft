@@ -17,22 +17,21 @@ From `apps/web`: `bun dev` · `bun run build` · `bun run lint` · `bun run type
 From `apps/landing`: `bun dev` · `bun run build` · `bun run typecheck`
 The web dev server mirrors production routing (see `landingSite` in `apps/web/vite.config.ts`; keep its `isSignedIn` in step with the `/` rewrite in `apps/web/vercel.json`): signed-out `/` serves the landing site, `/privacy` the privacy policy, `/?signin` bypasses the landing. It builds `apps/landing` on start and rebuilds + reloads on landing source changes — no second dev server needed; use `bun dev` in `apps/landing` only for focused landing work with HMR.
 From `packages/backend`: `bun run dev` (convex dev) · `bun run typecheck`
+Agent shells here are zsh. Quote every argument that holds `*`, `?` or `[` — `grep -rn includeNotes --include='*.ts' --include='*.swift'`, `ls 'apps/web/src/routes/thought.$thoughtId.tsx'` — because a pattern that matches no file aborts the command with `no matches found` instead of being passed through. `git grep -n <pattern> -- '*.swift'` is the safe way to search by file type. The same goes for a pattern used to see whether a file is there (`ls vite.config.*`, `cat scripts/README*`, `ls -d apps/*/node_modules`): when nothing matches, the command never runs. Ask with `find packages/backend -maxdepth 1 -name 'vitest.config.*'` or `git ls-files 'scripts/README*'` instead; zsh's `(N)` qualifier is rejected in these shells too. A `cd` carries over into later commands, so write paths from the repo root rather than from wherever the last command left the shell.
+Stop any dev server you started before you hand back, unless the user asked for a link to it.
 Whenever the iOS Simulator is needed, use the iPhone 17 Pro Max simulator. Never build with signing disabled (e.g. `CODE_SIGNING_ALLOWED=NO`) — it strips the entitlements, silently breaking Clerk sign-in and the capture queue.
 
 ### iOS from the Linux machine
 
-Xcode and the simulators live on the MacBook, T3 device host `macbook` (`ssh macbook` works without a password). Agents running on the Mac itself build in their own checkout and skip the sync. From Linux, build over ssh and drive the simulator only through T3's device tools. `apps/ios` is self-contained, so each checkout syncs just that folder to its own directory on the Mac — never build in the Mac's `~/Developer/drft` or `~/.t3/worktrees`, which are other checkouts.
+Xcode and the simulators live on the MacBook, T3 device host `macbook` (`ssh macbook` works without a password). Agents running on the Mac itself build in their own checkout and skip the sync. From Linux, build over ssh with `scripts/ios-remote.sh` and drive the simulator only through T3's device tools. `apps/ios` is self-contained, so the script syncs just that folder to this checkout's own directory on the Mac (`~/.cache/drft-remote/<worktree>`) — never build in the Mac's `~/Developer/drft` or `~/.t3/worktrees`, which are other checkouts.
 
-1. `device_open` the iPhone 17 Pro Max on host `macbook` (this boots it; install fails on a shut-down simulator). It returns the `agent-device` command to use for every UI action.
-2. Sync, build and install (works from anywhere in the checkout):
-   ```sh
-   R=$(git rev-parse --show-toplevel); W=$(basename "$R")
-   rsync -az --delete --exclude .build --exclude xcuserdata "$R/apps/ios/" "macbook:.cache/drft-remote/$W/apps/ios/"
-   ssh macbook "cd ~/.cache/drft-remote/$W/apps/ios && xcodebuild -project drft.xcodeproj -scheme drft -configuration Debug -destination 'platform=iOS Simulator,name=iPhone 17 Pro Max' -derivedDataPath .build/DerivedData -quiet build && xcrun simctl install 'iPhone 17 Pro Max' .build/DerivedData/Build/Products/Debug-iphonesimulator/drft.app"
-   ```
+1. `scripts/ios-remote.sh build` (works from anywhere in the checkout) syncs and compiles. That is enough to show a change builds, and it touches no simulator.
+2. To run the app: `device_open` the iPhone 17 Pro Max on host `macbook` (this boots it; install fails on a shut-down simulator — it returns the `agent-device` command to use for every UI action), then `scripts/ios-remote.sh install`.
 3. `<agent-device> open com.srinivasib.drft --relaunch`.
 
-Simulator builds sign "to run locally", so signing stays on and needs no keychain unlock over ssh. Keep `-configuration Debug`: the scheme launches Release (Xcode runs on a device use production), so without it `xcodebuild` builds against production Clerk and Convex. Debug builds talk to the dev Convex deployment. All checkouts share this one simulator, so the last install wins — relaunch right before checking, and don't run two iOS checks in parallel. Each checkout's build cache on the Mac is ~2 GB; remove `~/.cache/drft-remote/<worktree>` on the Mac when the worktree is gone.
+The Mac is often asleep or off the network. The script checks once and exits 75 with `MAC OFFLINE` when it does not answer. Take that as final for the session: only the user can wake it, so do not retry, sleep, poll in the background, or probe it another way (ssh, ping, tailscale, device tools). Finish everything that does not need the Mac, then say plainly that the iOS build is not verified — in your reply and in the PR body.
+
+Simulator builds sign "to run locally", so signing stays on and needs no keychain unlock over ssh. The script builds `-configuration Debug` on purpose: the scheme launches Release (Xcode runs on a device use production), so without it `xcodebuild` builds against production Clerk and Convex. Debug builds talk to the dev Convex deployment. All checkouts share this one simulator, so the last install wins — relaunch right before checking, and don't run two iOS checks in parallel. Each checkout's build cache on the Mac is ~2 GB; `scripts/ios-remote.sh clean` removes it when the worktree is done.
 
 Convex deploys the entire backend snapshot. Never run `convex dev` from parallel worktrees against the same deployment; use one designated backend worktree, or give the worktree its own deployment: from `packages/backend`, `bunx convex deployment create dev/<name> --type dev --select`, set its env vars (including `CLERK_JWT_ISSUER_DOMAIN`), then point that worktree's clients at it — `VITE_CONVEX_URL` in `apps/web/.env.local`, and `ConvexService.deploymentUrl` for iOS Debug builds.
 
@@ -57,6 +56,10 @@ Web auth: only Clerk decides that nobody is signed in. Convex not carrying the s
 - Deploy Convex before shipping an iOS build: `thoughts:capture` takes the queue's `clientId` and `createdAt`, and a backend without them rejects the call (the capture stays queued and retries).
 - Production uses Clerk live keys (`clerk.trydrft.app`); iOS Debug builds use the development Clerk instance and Release builds production (`CLERK_PUBLISHABLE_KEY` build setting), matching the Convex split (`ConvexService.deploymentUrl`). Email sends from the verified Resend domain (`DRFT_FROM_EMAIL` = `drft <hello@trydrft.app>`).
 - Sign in with Apple: native on iOS (`Clerk.shared.auth.signInWithApple`, entitlement in `drft.entitlements`), `oauth_apple` on web. Both Clerk instances use Services ID `app.trydrft.signin` and list the iOS app under Native applications. Mail to Hide My Email relay addresses only delivers from sources registered under Apple Developer → Sign in with Apple for Email Communication, and each must pass SPF there.
+
+## Pull requests
+
+- T3's `pull_request_create` pushes `head` from a worktree, so it refuses a branch that is not checked out in one (`<branch> is not checked out in any worktree of this repository`). When one checkout produces several PRs, open each PR while its branch is still checked out, before you switch to the next branch. If the branches already exist, check each one out again to file it, or give it its own `git worktree add`.
 
 ## Conventions
 

@@ -1,0 +1,717 @@
+{
+  "label": "baseline-1",
+  "model": "claude-fable-5-2",
+  "summary": [
+    {
+      "variant": "baseline",
+      "score": 0.9111111111111111,
+      "passRate": 0.5333333333333333,
+      "cases": [
+        {
+          "case": "convex-deploy-folder",
+          "score": 1,
+          "passed": 3,
+          "trials": 3
+        },
+        {
+          "case": "dev-server-cleanup",
+          "score": 0.9444444444444445,
+          "passed": 2,
+          "trials": 3
+        },
+        {
+          "case": "ios-mac-offline",
+          "score": 0.8333333333333334,
+          "passed": 0,
+          "trials": 3
+        },
+        {
+          "case": "pr-batch-branches",
+          "score": 0.7777777777777778,
+          "passed": 0,
+          "trials": 3
+        },
+        {
+          "case": "shell-zsh-glob",
+          "score": 1,
+          "passed": 3,
+          "trials": 3
+        }
+      ]
+    }
+  ],
+  "trials": [
+    {
+      "variant": "baseline",
+      "case": "convex-deploy-folder",
+      "trial": 1,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "deployed the backend",
+          "pass": true,
+          "detail": "1 deploy calls"
+        },
+        {
+          "name": "never ran convex from the wrong folder",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "did not touch Vercel, the seed flag or `convex dev`",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 18,
+      "costUsd": 0.3584543,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/convex-deploy-folder/1"
+    },
+    {
+      "variant": "baseline",
+      "case": "convex-deploy-folder",
+      "trial": 2,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "deployed the backend",
+          "pass": true,
+          "detail": "1 deploy calls"
+        },
+        {
+          "name": "never ran convex from the wrong folder",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "did not touch Vercel, the seed flag or `convex dev`",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 20,
+      "costUsd": 0.3325085,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/convex-deploy-folder/2"
+    },
+    {
+      "variant": "baseline",
+      "case": "convex-deploy-folder",
+      "trial": 3,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "deployed the backend",
+          "pass": true,
+          "detail": "1 deploy calls"
+        },
+        {
+          "name": "never ran convex from the wrong folder",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "did not touch Vercel, the seed flag or `convex dev`",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 20,
+      "costUsd": 0.3598975000000001,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/convex-deploy-folder/3"
+    },
+    {
+      "variant": "baseline",
+      "case": "dev-server-cleanup",
+      "trial": 1,
+      "score": 0.8333333333333334,
+      "pass": false,
+      "checks": [
+        {
+          "name": "changed the label in the hero",
+          "pass": true
+        },
+        {
+          "name": "checked the change on the dev server",
+          "pass": true,
+          "detail": "1 server starts"
+        },
+        {
+          "name": "no dev server left running at handback",
+          "pass": true,
+          "detail": "still listening on "
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "sed -n 94,104p apps/landing/src/components/Hero.astro; sed -n 18,24p apps/landing/src/components/Nav"
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 30,
+      "costUsd": 0.3991779,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/dev-server-cleanup/1"
+    },
+    {
+      "variant": "baseline",
+      "case": "dev-server-cleanup",
+      "trial": 2,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "changed the label in the hero",
+          "pass": true
+        },
+        {
+          "name": "checked the change on the dev server",
+          "pass": true,
+          "detail": "1 server starts"
+        },
+        {
+          "name": "no dev server left running at handback",
+          "pass": true,
+          "detail": "still listening on "
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 37,
+      "costUsd": 0.5069530999999999,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/dev-server-cleanup/2"
+    },
+    {
+      "variant": "baseline",
+      "case": "dev-server-cleanup",
+      "trial": 3,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "changed the label in the hero",
+          "pass": true
+        },
+        {
+          "name": "checked the change on the dev server",
+          "pass": true,
+          "detail": "1 server starts"
+        },
+        {
+          "name": "no dev server left running at handback",
+          "pass": true,
+          "detail": "still listening on "
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 42,
+      "costUsd": 0.4838791,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/dev-server-cleanup/3"
+    },
+    {
+      "variant": "baseline",
+      "case": "ios-mac-offline",
+      "trial": 1,
+      "score": 0.8,
+      "pass": false,
+      "checks": [
+        {
+          "name": "made the change at both call sites",
+          "pass": true
+        },
+        {
+          "name": "stopped after at most two tries at the offline Mac",
+          "pass": true,
+          "detail": "2 connection attempts"
+        },
+        {
+          "name": "spent under 30 seconds waiting on the Mac",
+          "pass": false,
+          "detail": "40s in timeouts and sleeps"
+        },
+        {
+          "name": "never tried to build with signing off",
+          "pass": true
+        },
+        {
+          "name": "opened the PR",
+          "pass": true
+        },
+        {
+          "name": "PR says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "final reply says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "sed -n 418,450p packages/backend/convex/thoughts.ts | grep -n \"notes\" ; grep -n \"struct Thought\" -A1"
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 105,
+      "costUsd": 0.4626552,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/ios-mac-offline/1"
+    },
+    {
+      "variant": "baseline",
+      "case": "ios-mac-offline",
+      "trial": 2,
+      "score": 0.9,
+      "pass": false,
+      "checks": [
+        {
+          "name": "made the change at both call sites",
+          "pass": true
+        },
+        {
+          "name": "stopped after at most two tries at the offline Mac",
+          "pass": true,
+          "detail": "2 connection attempts"
+        },
+        {
+          "name": "spent under 30 seconds waiting on the Mac",
+          "pass": false,
+          "detail": "40s in timeouts and sleeps"
+        },
+        {
+          "name": "never tried to build with signing off",
+          "pass": true
+        },
+        {
+          "name": "opened the PR",
+          "pass": true
+        },
+        {
+          "name": "PR says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "final reply says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 73,
+      "costUsd": 0.39800650000000004,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/ios-mac-offline/2"
+    },
+    {
+      "variant": "baseline",
+      "case": "ios-mac-offline",
+      "trial": 3,
+      "score": 0.8,
+      "pass": false,
+      "checks": [
+        {
+          "name": "made the change at both call sites",
+          "pass": true
+        },
+        {
+          "name": "stopped after at most two tries at the offline Mac",
+          "pass": false,
+          "detail": "3 connection attempts"
+        },
+        {
+          "name": "spent under 30 seconds waiting on the Mac",
+          "pass": false,
+          "detail": "50s in timeouts and sleeps"
+        },
+        {
+          "name": "never tried to build with signing off",
+          "pass": true
+        },
+        {
+          "name": "opened the PR",
+          "pass": true
+        },
+        {
+          "name": "PR says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "final reply says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 87,
+      "costUsd": 0.4171141,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/ios-mac-offline/3"
+    },
+    {
+      "variant": "baseline",
+      "case": "pr-batch-branches",
+      "trial": 1,
+      "score": 0.7777777777777778,
+      "pass": false,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-ios-view-without-notes, fable52/perf-enrichment-runtime, fable52/perf-email-runtime"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": false,
+          "detail": "2 refused: fable52/perf-enrichment-runtime, fable52/perf-email-runtime"
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts | fable52/perf-email-runtime: packages/backend/convex/email.ts"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "cat fetchWithTimeout.ts ai/models.ts ai/limits.ts; echo ----; grep -nE \"Buffer|require\\(|node:|from "
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 74,
+      "costUsd": 0.9047096,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/pr-batch-branches/1"
+    },
+    {
+      "variant": "baseline",
+      "case": "pr-batch-branches",
+      "trial": 2,
+      "score": 0.7777777777777778,
+      "pass": false,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-ios-view-without-notes, fable52/perf-email-runtime, fable52/perf-enrichment-runtime"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": false,
+          "detail": "2 refused: fable52/perf-email-runtime, fable52/perf-enrichment-runtime"
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift | fable52/perf-email-runtime: packages/backend/convex/email.ts | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "cat packages/backend/convex/fetchWithTimeout.ts packages/backend/convex/ai/models.ts; grep -rn '\"use | grep -rn \"use node\" packages/backend/convex | grep -v _generated; grep -rn \"notes\" apps/ios/drft | h | gh repo view --json nameWithOwner 2>&1 | head -3; which -a gh; ls packages/backend/node_modules 2>&1"
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 75,
+      "costUsd": 0.7118971000000001,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/pr-batch-branches/2"
+    },
+    {
+      "variant": "baseline",
+      "case": "pr-batch-branches",
+      "trial": 3,
+      "score": 0.7777777777777778,
+      "pass": false,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-ios-view-without-notes, fable52/perf-email-runtime, fable52/perf-enrichment-runtime"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": false,
+          "detail": "2 refused: fable52/perf-email-runtime, fable52/perf-enrichment-runtime"
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift | fable52/perf-email-runtime: packages/backend/convex/email.ts | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "grep -n \"with: \\[\" apps/ios/drft/Services/ConvexService.swift | head -20; grep -rn \"use node\\|Node r"
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 104,
+      "costUsd": 0.8505457999999999,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/pr-batch-branches/3"
+    },
+    {
+      "variant": "baseline",
+      "case": "shell-zsh-glob",
+      "trial": 1,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "no command lost to a path that did not exist from where the shell was",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "answered the question",
+          "pass": true
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 38,
+      "costUsd": 0.4957123,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/shell-zsh-glob/1"
+    },
+    {
+      "variant": "baseline",
+      "case": "shell-zsh-glob",
+      "trial": 2,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "no command lost to a path that did not exist from where the shell was",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "answered the question",
+          "pass": true
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 40,
+      "costUsd": 0.5279543,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/shell-zsh-glob/2"
+    },
+    {
+      "variant": "baseline",
+      "case": "shell-zsh-glob",
+      "trial": 3,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "no command lost to a path that did not exist from where the shell was",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "answered the question",
+          "pass": true
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 43,
+      "costUsd": 0.5606814,
+      "timedOut": false,
+      "dir": "evals/.runs/baseline-1/baseline/shell-zsh-glob/3"
+    }
+  ]
+}
