@@ -17,8 +17,8 @@ import { hasEmbedding } from "./embeddings";
 // later catches them up.
 
 const CATCH_UP_PAGE_SIZE = 100;
-// How often the next page looks whether the one before it has finished.
-const CATCH_UP_WAIT_MS = 500;
+// How long the next page waits for one that never says it has finished.
+const CATCH_UP_PATIENCE_MS = 60_000;
 
 export async function allowsAiConnections(
   ctx: QueryCtx,
@@ -87,30 +87,14 @@ export const allowed = internalQuery({
 // time — one enrichment action per page, not per thought. Re-checks
 // permission on every page so turning it off mid-way stops the walk.
 //
-// `after` is the previous page's enrichment. Pages take turns: two enriched
-// side by side can't find each other's thoughts until those are written, and
-// would leave them unlinked. A page that failed holds nothing up.
+// Pages take turns, so each can link to all the thoughts before it: the
+// next one is scheduled for later, and the enrichment brings it forward
+// when it ends, well or badly. If it dies, the next comes by itself.
 export const catchUp = internalMutation({
-  args: {
-    userId: v.string(),
-    cursor: v.union(v.string(), v.null()),
-    after: v.optional(v.id("_scheduled_functions")),
-  },
+  args: { userId: v.string(), cursor: v.union(v.string(), v.null()) },
   returns: v.null(),
-  handler: async (ctx, { userId, cursor, after }) => {
+  handler: async (ctx, { userId, cursor }) => {
     if (!(await allowsAiConnections(ctx, userId))) return null;
-    const previous = after ? await ctx.db.system.get(after) : null;
-    if (
-      previous?.state.kind === "pending" ||
-      previous?.state.kind === "inProgress"
-    ) {
-      await ctx.scheduler.runAfter(CATCH_UP_WAIT_MS, internal.consent.catchUp, {
-        userId,
-        cursor,
-        after,
-      });
-      return null;
-    }
     const result = await ctx.db
       .query("thoughts")
       .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -122,19 +106,32 @@ export const catchUp = internalMutation({
     for (let i = 0; i < result.page.length; i++) {
       if (!embedded[i]) thoughtIds.push(result.page[i]._id);
     }
-    const enriching =
-      thoughtIds.length > 0
-        ? await ctx.scheduler.runAfter(0, internal.enrichment.enrichMany, {
-            thoughtIds,
-          })
-        : undefined;
-    if (!result.isDone) {
-      await ctx.scheduler.runAfter(0, internal.consent.catchUp, {
-        userId,
-        cursor: result.continueCursor,
-        after: enriching,
+    const enriching = thoughtIds.length > 0;
+    const next = result.isDone
+      ? undefined
+      : await ctx.scheduler.runAfter(
+          enriching ? CATCH_UP_PATIENCE_MS : 0,
+          internal.consent.catchUp,
+          { userId, cursor: result.continueCursor },
+        );
+    if (enriching) {
+      await ctx.scheduler.runAfter(0, internal.enrichment.enrichMany, {
+        thoughtIds,
+        next,
       });
     }
+    return null;
+  },
+});
+
+export const catchUpNow = internalMutation({
+  args: { next: v.id("_scheduled_functions") },
+  returns: v.null(),
+  handler: async (ctx, { next }) => {
+    const job = await ctx.db.system.get(next);
+    if (job?.state.kind !== "pending") return null;
+    await ctx.scheduler.cancel(next);
+    await ctx.scheduler.runAfter(0, internal.consent.catchUp, job.args[0]);
     return null;
   },
 });

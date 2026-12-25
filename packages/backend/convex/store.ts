@@ -5,7 +5,7 @@ import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { LINK_CANDIDATES, LINK_THRESHOLD, MAX_LINKS_PER_ENRICH } from "./ai/limits";
 import { allowsAiConnections } from "./consent";
-import { hasEmbedding, saveEmbedding } from "./embeddings";
+import { cosineSimilarity, hasEmbedding, saveEmbedding } from "./embeddings";
 import { migrated } from "./migrationState";
 
 const BACKFILL_PAGE_SIZE = 100;
@@ -64,32 +64,68 @@ const enrichedThought = v.object({
     v.union(
       v.object({ embeddingId: v.id("thoughtEmbeddings"), score: v.number() }),
       // A hit from the legacy index on thoughts (see migrationState.ts), or
-      // a thought written just before this one in the same transaction.
+      // a thought saved after the search (enrichedMany).
       v.object({ thoughtId: v.id("thoughts"), score: v.number() }),
     ),
   ),
 });
 
 export const enriched = internalMutation({
-  args: enrichedThought.fields,
+  // `unlessSaved`: a second try, which must not link a saved thought twice.
+  args: { ...enrichedThought.fields, unlessSaved: v.optional(v.boolean()) },
   handler: saveAndLink,
 });
 
-// The same for a batch, in the order given: one transaction, so an open
-// connections map hears of all their links at once.
+// A row carries the time its transaction began, not when it became visible.
+const COMMIT_MARGIN_MS = 2_000;
+const UNSEEN_LIMIT = 100;
+
+// The same for a batch of one person's thoughts, in the order given: one
+// transaction, so an open connections map hears of all their links at once.
+// What the searches could not have found is compared here instead: thoughts
+// saved since by another enrichment, and the ones earlier in the batch.
 export const enrichedMany = internalMutation({
-  args: { thoughts: v.array(enrichedThought) },
-  handler: async (ctx, { thoughts }) => {
-    for (const thought of thoughts) await saveAndLink(ctx, thought);
+  args: {
+    userId: v.string(),
+    searchedAt: v.number(),
+    thoughts: v.array(enrichedThought),
+  },
+  handler: async (ctx, { userId, searchedAt, thoughts }) => {
+    const unseen: { thoughtId: Id<"thoughts">; embedding: number[] }[] =
+      await ctx.db
+        .query("thoughtEmbeddings")
+        .withIndex("by_user", (q) =>
+          q.eq("userId", userId).gt("_creationTime", searchedAt - COMMIT_MARGIN_MS),
+        )
+        .order("desc")
+        .take(UNSEEN_LIMIT);
+    for (const { thoughtId, embedding, neighbours } of thoughts) {
+      const near = unseen.map((other) => ({
+        thoughtId: other.thoughtId,
+        score: cosineSimilarity(embedding, other.embedding),
+      }));
+      await saveAndLink(ctx, {
+        thoughtId,
+        embedding,
+        neighbours: [...near, ...neighbours],
+      });
+      unseen.push({ thoughtId, embedding });
+    }
   },
 });
 
 async function saveAndLink(
   ctx: MutationCtx,
-  { thoughtId, embedding, neighbours }: Infer<typeof enrichedThought>,
+  {
+    thoughtId,
+    embedding,
+    neighbours,
+    unlessSaved,
+  }: Infer<typeof enrichedThought> & { unlessSaved?: boolean },
 ) {
   const thought = await ctx.db.get(thoughtId);
   if (!thought || !(await allowsAiConnections(ctx, thought.userId))) return;
+  if (unlessSaved && (await hasEmbedding(ctx, thought))) return;
   await saveEmbedding(ctx, thought, embedding);
 
   const sorted = [...neighbours]

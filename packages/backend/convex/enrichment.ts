@@ -23,6 +23,9 @@ const SEARCH_LIMIT = LINK_CANDIDATES + 1;
 // every client that has it open, so fewer is better; an embedding is
 // ~14 KB and each neighbour's is read too, so not all hundred.
 const WRITE_BATCH_SIZE = 25;
+// Convex's Convex-runtime actions run 8 operations at a time, and one search
+// node 20 vector searches for everybody it serves.
+const SEARCHES_AT_ONCE = 8;
 
 // The silent work after every capture: embed, search for resonant older
 // thinking, and link related thoughts. Nothing here notifies anyone.
@@ -40,9 +43,17 @@ export const enrich = internalAction({
 // they are then searched and written a batch at a time, in order, so a
 // thought can link to the ones before it in the same page.
 export const enrichMany = internalAction({
-  args: { thoughtIds: v.array(v.id("thoughts")) },
-  handler: async (ctx, { thoughtIds }) => {
-    await enrichThoughts(ctx, thoughtIds);
+  args: {
+    thoughtIds: v.array(v.id("thoughts")),
+    // The catch-up's next page, waiting for this one (consent.catchUp).
+    next: v.optional(v.id("_scheduled_functions")),
+  },
+  handler: async (ctx, { thoughtIds, next }) => {
+    try {
+      await enrichThoughts(ctx, thoughtIds);
+    } finally {
+      if (next) await ctx.runMutation(internal.consent.catchUpNow, { next });
+    }
   },
 });
 
@@ -67,15 +78,23 @@ async function enrichThoughts(ctx: ActionCtx, thoughtIds: Id<"thoughts">[]) {
     const batch = embedded.slice(i, i + WRITE_BATCH_SIZE);
     if (batch.length > 1) {
       try {
-        const found = await Promise.all(
-          batch.map((thought) => neighboursOf(ctx, thought, searchLegacyIndex)),
-        );
+        const searchedAt = Date.now();
+        const searched = [];
+        for (let j = 0; j < batch.length; j += SEARCHES_AT_ONCE) {
+          searched.push(
+            ...(await Promise.all(
+              batch.slice(j, j + SEARCHES_AT_ONCE).map(async (thought) => ({
+                thoughtId: thought.thoughtId,
+                embedding: thought.embedding,
+                neighbours: await neighboursOf(ctx, thought, searchLegacyIndex),
+              })),
+            )),
+          );
+        }
         await ctx.runMutation(internal.store.enrichedMany, {
-          thoughts: batch.map(({ thoughtId, embedding }, j) => ({
-            thoughtId,
-            embedding,
-            neighbours: [...earlierInBatch(batch, j), ...found[j]],
-          })),
+          userId: batch[0].userId,
+          searchedAt,
+          thoughts: searched,
         });
         continue;
       } catch (error) {
@@ -89,6 +108,8 @@ async function enrichThoughts(ctx: ActionCtx, thoughtIds: Id<"thoughts">[]) {
         thoughtId: thought.thoughtId,
         embedding: thought.embedding,
         neighbours: await neighboursOf(ctx, thought, searchLegacyIndex),
+        // The batch may have been written and only its answer lost.
+        ...(batch.length > 1 ? { unlessSaved: true } : {}),
       });
     }
   }
@@ -127,32 +148,6 @@ async function neighboursOf(
     ...legacyHits.map((hit) => ({ thoughtId: hit._id, score: hit._score })),
     ...hits.map((hit) => ({ embeddingId: hit._id, score: hit._score })),
   ];
-}
-
-// The thoughts before this one in its batch are written together with it,
-// so no search can find them yet. Compared here instead, on the scale the
-// vector index uses (cosine similarity).
-function earlierInBatch(batch: Embedded[], index: number) {
-  const { userId, embedding } = batch[index];
-  return batch
-    .slice(0, index)
-    .filter((earlier) => earlier.userId === userId)
-    .map((earlier) => ({
-      thoughtId: earlier.thoughtId,
-      score: cosineSimilarity(embedding, earlier.embedding),
-    }));
-}
-
-function cosineSimilarity(a: number[], b: number[]) {
-  let dot = 0;
-  let aa = 0;
-  let bb = 0;
-  for (let i = 0; i < a.length; i++) {
-    dot += a[i] * b[i];
-    aa += a[i] * a[i];
-    bb += b[i] * b[i];
-  }
-  return dot / Math.sqrt(aa * bb);
 }
 
 // One-time catch-up for thoughts captured before embeddings were introduced.
