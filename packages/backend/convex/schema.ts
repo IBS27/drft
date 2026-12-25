@@ -76,6 +76,8 @@ export default defineSchema({
     embedding: v.array(v.float64()),
   })
     .index("by_thought", ["thoughtId"])
+    // What was saved for someone in the last moments (store.enrichedMany).
+    .index("by_user", ["userId"])
     .vectorIndex("by_embedding", {
       vectorField: "embedding",
       dimensions: 1536,

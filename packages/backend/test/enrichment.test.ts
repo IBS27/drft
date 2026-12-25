@@ -83,6 +83,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe("enrichment", () => {
@@ -188,5 +189,132 @@ describe("enrichment", () => {
 
     const pairs = (await links(t)).map((link) => `${link.fromId} -> ${link.toId}`).sort();
     expect(pairs).toEqual([`${first} -> ${existing}`, `${second} -> ${existing}`, `${second} -> ${first}`].sort());
+  });
+
+  it("links a long catch-up exactly as if each thought had been captured in turn", async () => {
+    const warn = vi.spyOn(console, "warn");
+    // Two pages, several batches: directions spread over a half circle, so
+    // each thought resonates with many of those before it, near and far.
+    const texts = Array.from({ length: 130 }, (_, i) => `thought ${i}`);
+    texts.forEach((text, i) => {
+      const angle = (i * 2.399963) % Math.PI;
+      const lift = ((i * 7) % 11) / 5;
+      directions.set(text, [Math.cos(angle), Math.sin(angle), lift, 0]);
+    });
+    const seeded = async (allowed: boolean) => {
+      const t = await migratedDeployment();
+      if (allowed) await allow(t, A);
+      const ids: Id<"thoughts">[] = [];
+      for (const [i, text] of texts.entries()) {
+        ids.push(
+          await t.run((ctx) =>
+            ctx.db.insert("thoughts", { userId: A, text, createdAt: i, status: "open" }),
+          ),
+        );
+      }
+      const linked = async () =>
+        (await links(t))
+          .map((l) => `${ids.indexOf(l.fromId)} -> ${ids.indexOf(l.toId)}: ${l.score}`)
+          .sort();
+      return { t, ids, linked };
+    };
+    const inTurn = await seeded(true);
+    for (const thoughtId of inTurn.ids)
+      await inTurn.t.action(internal.enrichment.enrich, { thoughtId });
+    const together = await seeded(false);
+    await as(together.t, A).mutation(api.consent.setAiConnections, { allowed: true });
+    // Well within the patience of a page nobody brings forward.
+    for (let second = 0; second < 20; second++) {
+      vi.advanceTimersByTime(1_000);
+      await together.t.finishInProgressScheduledFunctions();
+    }
+
+    expect((await inTurn.linked()).length).toBeGreaterThan(200);
+    expect(await together.linked()).toEqual(await inTurn.linked());
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("keeps what came before the thought that breaks a batch", async () => {
+    const t = await start();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const insert = (text: string) =>
+      t.run((ctx) =>
+        ctx.db.insert("thoughts", { userId: A, text, createdAt: 1, status: "open" }),
+      );
+    directions.set("first", toward(1));
+    directions.set("second", toward(0.9));
+    // Not a value the write accepts.
+    directions.set("broken", [undefined as unknown as number]);
+    const [first, second, broken] = [
+      await insert("first"),
+      await insert("second"),
+      await insert("broken"),
+    ];
+
+    await expect(
+      t.action(internal.enrichment.enrichMany, { thoughtIds: [first, second, broken] }),
+    ).rejects.toThrow();
+
+    expect(warn).toHaveBeenCalledOnce();
+    expect(await embeddingRows(t, second)).toHaveLength(1);
+    expect(await links(t)).toEqual([{ fromId: second, toId: first, score: 0.9, userId: A }]);
+  });
+
+  it("catches up the next page even if the one before it dies", async () => {
+    const t = await start();
+    await t.run(async (ctx) => {
+      for (let i = 0; i < 101; i++)
+        await ctx.db.insert("thoughts", { userId: A, text: `${i}`, createdAt: i, status: "open" });
+    });
+    await t.mutation(internal.consent.catchUp, { userId: A, cursor: null });
+    await t.run(async (ctx) => {
+      const jobs = await ctx.db.system.query("_scheduled_functions").collect();
+      const enriching = jobs.find((job) => job.name.startsWith("enrichment"));
+      if (!enriching) throw new Error("fixture");
+      await ctx.scheduler.cancel(enriching._id);
+    });
+
+    vi.advanceTimersByTime(30_000);
+    await t.finishInProgressScheduledFunctions();
+    expect(embedMany).not.toHaveBeenCalled();
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(embedMany.mock.calls.map(([call]) => call.values)).toEqual([["100"]]);
+  });
+
+  it("links batches that could not see each other, and a repeated one only once", async () => {
+    const t = await start();
+    const insert = (text: string) =>
+      t.run((ctx) =>
+        ctx.db.insert("thoughts", { userId: A, text, createdAt: 1, status: "open" }),
+      );
+    const ids = [await insert("a"), await insert("b"), await insert("c"), await insert("d")];
+    const thoughts = [1, 0.95, 0.9, 0.85].map((similarity, i) => ({
+      thoughtId: ids[i],
+      embedding: toward(similarity),
+      neighbours: [],
+    }));
+    const searchedAt = Date.now();
+    const write = (batch: typeof thoughts) =>
+      t.mutation(internal.store.enrichedMany, { userId: A, searchedAt, thoughts: batch });
+
+    await write(thoughts.slice(0, 2));
+    vi.advanceTimersByTime(500);
+    await write(thoughts.slice(2));
+    const written = await links(t);
+    expect(written.map((l) => [ids.indexOf(l.fromId), ids.indexOf(l.toId)])).toEqual([
+      [1, 0],
+      [2, 1],
+      [2, 0],
+      [3, 2],
+      [3, 1],
+    ]);
+
+    // The answer was lost, so the last is tried again on its own.
+    await t.mutation(internal.store.enriched, {
+      ...thoughts[3],
+      neighbours: [{ thoughtId: ids[0], score: 0.85 }],
+      unlessSaved: true,
+    });
+    expect(await links(t)).toEqual(written);
   });
 });
