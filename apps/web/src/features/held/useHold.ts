@@ -11,8 +11,10 @@ const NOTES_EXCERPT_LIMIT = 400;
 // A hold lands everywhere the thought is on screen the moment it's made:
 // the collection's rows (rail and list), the thought's own view, and the
 // Held page, where letting go takes the card off the table at once.
-function applyHold(
-  store: OptimisticLocalStore,
+// The collection is two queries (head and tail, thoughts/collectionParts);
+// walking every one the client holds reaches the row in whichever has it.
+export function applyHold(
+  store: Pick<OptimisticLocalStore, "getQuery" | "setQuery" | "getAllQueries">,
   thoughtId: Id<"thoughts">,
   heldAt: number | undefined,
 ) {

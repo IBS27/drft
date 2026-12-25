@@ -49,9 +49,10 @@ const FROM_HOME = {};
 // steps through the exact same ordered list as the Rail.
 const NarrowKeyboard = memo(function NarrowKeyboard() {
   const navigate = useNavigate();
-  const { dayStart: now, date } = useToday();
+  const today = useToday();
+  const now = today.dayStart;
   const prewarm = useThoughtPrewarm();
-  const data = useCollection(date);
+  const data = useCollection(today);
   const activeId = useRouterState({
     select: (s) =>
       (s.matches.find((match) => match.routeId === "/thought/$thoughtId")

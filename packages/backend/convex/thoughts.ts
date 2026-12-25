@@ -174,27 +174,71 @@ export const capture = mutation({
 // The collection: open thoughts, newest first. `date` is the client's local
 // YYYY-MM-DD — the server has no timezone, so "today" is the client's to
 // define; it selects today's resurfaced thought, if any.
+//
+// A changed query is re-run and re-sent whole, so a client that watches the
+// collection as one query pays for all of it on every capture. `since` and
+// `before` let it watch two halves instead, cut at its local midnight:
+//
+//   { date, since }   the head: thoughts from `since` on. Today's captures,
+//                     a handful. Never reads `resurfacings`, so the daily
+//                     selection doesn't wake it; `resurfacedId` is null.
+//   { date, before }  the tail: thoughts older than `before`, with today's
+//                     resurfaced thought exactly as the whole query has it.
+//
+// A capture made now sorts after the cut, outside the index range the tail
+// read, so only the head answers again. Nothing depends on anyone's clock:
+// the halves partition the index by `createdAt`, so a capture that waited
+// on a device since yesterday, or a client whose midnight is wrong, lands
+// in exactly one of them (it only wakes the tail, as one query always did).
+//
+// Without either, the query is what it always was: iOS and web tabs from
+// before the split call it that way.
 export const collection = query({
-  args: { date: v.string() },
+  args: {
+    date: v.string(),
+    since: v.optional(v.number()),
+    before: v.optional(v.number()),
+  },
   returns: v.object({
     thoughts: v.array(collectionRowValidator),
     resurfacedId: v.union(v.id("thoughts"), v.null()),
   }),
-  handler: async (ctx, { date }) => {
+  handler: async (ctx, { date, since, before }) => {
+    if (since !== undefined && before !== undefined)
+      throw new Error("Pass since or before, not both");
+    if (
+      (since !== undefined && !Number.isFinite(since)) ||
+      (before !== undefined && !Number.isFinite(before))
+    )
+      throw new Error("Invalid cut");
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return { thoughts: [], resurfacedId: null };
+    const userId = identity.subject;
+
+    if (since !== undefined) {
+      const head = await ctx.db
+        .query("thoughts")
+        .withIndex("by_user_status", (q) =>
+          q.eq("userId", userId).eq("status", "open").gte("createdAt", since),
+        )
+        .order("desc")
+        .take(COLLECTION_LIMIT);
+      return { thoughts: head.map(collectionRow), resurfacedId: null };
+    }
+
     const [open, today] = await Promise.all([
       ctx.db
         .query("thoughts")
-        .withIndex("by_user_status", (q) =>
-          q.eq("userId", identity.subject).eq("status", "open"),
-        )
+        .withIndex("by_user_status", (q) => {
+          const mine = q.eq("userId", userId).eq("status", "open");
+          return before !== undefined ? mine.lt("createdAt", before) : mine;
+        })
         .order("desc")
         .take(COLLECTION_LIMIT),
       ctx.db
         .query("resurfacings")
         .withIndex("by_user_date", (q) =>
-          q.eq("userId", identity.subject).eq("date", date),
+          q.eq("userId", userId).eq("date", date),
         )
         .first(),
     ]);
@@ -208,9 +252,13 @@ export const collection = query({
       resurfacedId = today.thoughtId;
     } else if (today) {
       const pinned = await ctx.db.get(today.thoughtId);
-      if (pinned?.userId === identity.subject && pinned.status === "open") {
+      if (pinned?.userId === userId && pinned.status === "open") {
         resurfacedId = pinned._id;
-        thoughts.push(collectionRow(pinned));
+        // A thought from after the cut is the head's row to carry (only a
+        // client whose midnight is days off can ask for that); carrying it
+        // here too would show it twice.
+        if (before === undefined || pinned.createdAt < before)
+          thoughts.push(collectionRow(pinned));
       }
     }
     return { thoughts, resurfacedId };

@@ -1,10 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useConvexAuth, usePaginatedQuery, useQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import { useDesktop } from "../features/ui/useDesktop";
 import { ConnectionsGraph } from "../features/connections/ConnectionsGraph";
 import { useGroupLayouts } from "../features/connections/useGroupLayouts";
+import { collectionArgs } from "../features/thoughts/collectionParts";
 import { useToday } from "../features/thoughts/useToday";
 import { Graph } from "../features/ui/Icons";
 import { PageHeader } from "../features/ui/PageHeader";
@@ -33,12 +34,15 @@ function Connections() {
     if (status === "CanLoadMore") loadMore(PAGE_SIZE);
   }, [loadMore, status]);
 
-  // Share the exact same `date` key as `Rail` so Convex deduplicates this
-  // subscription with zero extra server work.
-  const { date } = useToday();
+  // Only the returned thought's id is wanted, and the collection's tail
+  // carries it. The exact arguments `Rail` subscribes with (useCollection),
+  // so Convex deduplicates this subscription with zero extra server work —
+  // and a capture, which changes only the head, doesn't touch it.
+  const today = useToday();
+  const { tail } = useMemo(() => collectionArgs(today), [today]);
   const collection = useQuery(
     api.thoughts.collection,
-    isAuthenticated && desktop ? { date } : "skip",
+    isAuthenticated && desktop ? tail : "skip",
   );
   const returnedId = collection?.resurfacedId ?? null;
   // The map is laid out once, when the last page is in.

@@ -7,9 +7,9 @@ import { localDate, refreshFormatters } from "./format";
 // replaces four independent 30s/60s setInterval timers across the app.
 
 export type Today = {
-  /** Local YYYY-MM-DD (used for api.thoughts.collection). */
+  /** Local YYYY-MM-DD (selects the day's returned thought in api.thoughts.collection). */
   date: string;
-  /** Epoch ms of local midnight (stable primitive for format.ts). */
+  /** Epoch ms of local midnight (stable primitive for format.ts; also where the collection is cut into head and tail, see collectionParts.ts). */
   dayStart: number;
 };
 
@@ -83,6 +83,12 @@ function subscribe(listener: () => void): () => void {
 }
 
 function getSnapshot(): Today {
+  return current;
+}
+
+// The day every subscriber is on right now, for code that runs outside
+// render (an optimistic update must name the same queries the hooks hold).
+export function currentToday(): Today {
   return current;
 }
 

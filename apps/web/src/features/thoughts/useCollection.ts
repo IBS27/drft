@@ -1,10 +1,12 @@
 import { api } from "@drft/backend/convex/_generated/api";
 import { useConvexAuth, useQuery } from "convex/react";
-import type { FunctionReturnType } from "convex/server";
 import { useEffect, useMemo } from "react";
+import { collectionArgs, mergeCollection } from "./collectionParts";
+import type { Collection } from "./collectionParts";
 import { readCached, useCacheOwner, writeCached } from "./useCachedQuery";
+import type { Today } from "./useToday";
 
-export type Collection = FunctionReturnType<typeof api.thoughts.collection>;
+export type { Collection } from "./collectionParts";
 
 // The collection is asked for by day (the day decides which thought is back
 // today), but it is remembered under one name: the rows are the same rows
@@ -44,13 +46,25 @@ function scheduleLegacyCleanup() {
 let lastKeptKey = "";
 let lastKeptAnswer: Collection | undefined;
 
-export function useCollection(date: string): Collection | undefined {
+// The collection, watched as two queries cut at local midnight so that a
+// capture brings back today's few rows instead of all of them
+// (collectionParts.ts), and handed on as the one list it has always been.
+// Until both have answered — first load, a reconnect, the re-keying at
+// midnight — it is the remembered copy, exactly as when it was one query.
+export function useCollection(today: Today): Collection | undefined {
+  const { date } = today;
   const { isAuthenticated } = useConvexAuth();
   const { readAs, writeAs } = useCacheOwner();
-  const live = useQuery(
+  const args = useMemo(() => collectionArgs(today), [today]);
+  const head = useQuery(
     api.thoughts.collection,
-    isAuthenticated ? { date } : "skip",
+    isAuthenticated ? args.head : "skip",
   );
+  const tail = useQuery(
+    api.thoughts.collection,
+    isAuthenticated ? args.tail : "skip",
+  );
+  const live = mergeCollection(head, tail);
   // Skip reading/parsing localStorage when live data is already available.
   const cached = useMemo(() => {
     if (live !== undefined || !readAs) return undefined;

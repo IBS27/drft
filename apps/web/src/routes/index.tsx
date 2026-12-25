@@ -37,8 +37,9 @@ type Row = {
 
 function Collection() {
   const desktop = useDesktop();
-  const { date, dayStart: now } = useToday();
-  const data = useCollection(date);
+  const today = useToday();
+  const now = today.dayStart;
+  const data = useCollection(today);
   const prewarm = useThoughtPrewarm();
 
   const loading = data === undefined;
