@@ -8,10 +8,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@ai-sdk/openai": "^4.0.16",
-    "ai": "^7.0.31",
-    "convex": "^1.28.0",
-    "zod": "^4.4.3"
+    "convex": "^1.28.0"
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",

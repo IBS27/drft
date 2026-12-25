@@ -254,8 +254,8 @@
     </tr>
     <tr>
       <td>AI</td>
-      <td>OpenAI embeddings via Vercel AI SDK</td>
-      <td>The AI layer is enrichment only: embed each capture, vector-search the collection, link what resonates. Cheap, background, invisible. AI SDK keeps the provider swappable; model routing lives in one file (<code>convex/ai/models.ts</code>).</td>
+      <td>OpenAI embeddings over plain fetch</td>
+      <td>The AI layer is enrichment only: embed each capture, vector-search the collection, link what resonates. Cheap, background, invisible. Provider and model live in one file (<code>convex/ai/models.ts</code>).</td>
     </tr>
     <tr>
       <td>Delivery</td>
@@ -345,7 +345,7 @@
   <ul>
     <li><strong>1 · Foundation</strong> — Convex schema (<code>thoughts</code>, <code>connections</code>, <code>resurfacings</code>) + capture mutation; Clerk↔Convex auth; web: Tailwind + TanStack Router + Stillness tokens, minimal capture input for dogfooding.</li>
     <li><strong>2 · Web workspace</strong> — collection list (today / this week / earlier) and thought view, no AI yet. Validates schema + design in one pass.</li>
-    <li><strong>3 · AI layer</strong> — background enrichment on capture (Convex action, AI SDK): embeddings → vector search → auto-linked connections, plus embedding-backed search. Enrichment is the whole AI layer; nothing it produces is written into a thought.</li>
+    <li><strong>3 · AI layer</strong> — background enrichment on capture (Convex action): embeddings → vector search → auto-linked connections, plus embedding-backed search. Enrichment is the whole AI layer; nothing it produces is written into a thought.</li>
     <li><strong>4 · iOS</strong> — SwiftUI capture, WidgetKit + App Intents, dictation, Convex Swift client + Clerk.</li>
     <li><strong>5 · Return loop</strong> — scheduled resurfacing (the selection algorithm, where the risk is) + a daily email adapter over it; daily-time preference moves into Convex. Last on purpose: tuning it needs weeks of real captured thoughts.</li>
   </ul>
