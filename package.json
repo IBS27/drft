@@ -1,5 +1,8 @@
 {
   "name": "drft",
   "private": true,
-  "workspaces": ["apps/*", "packages/*"]
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "check": "scripts/check.sh"
+  }
 }
