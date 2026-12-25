@@ -7,7 +7,7 @@
   },
   "overrides": [
     {
-      "files": ["src/routes/**"],
+      "files": ["src/routes/**", "shots/**"],
       "rules": {
         "react/only-export-components": "off"
       }
