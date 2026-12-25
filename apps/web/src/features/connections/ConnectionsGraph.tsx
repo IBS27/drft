@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { dateLine } from "../thoughts/format";
-import { useThoughtPrewarm } from "../thoughts/useThoughtPrewarm";
+import { useThoughtPrewarm, type HoverEvent } from "../thoughts/useThoughtPrewarm";
 import {
   HALO,
   LABEL_GAP,
@@ -341,9 +341,9 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
     event.preventDefault();
     open(id);
   };
-  const activateNode = (id: string) => {
+  const activateNode = (id: string, hover?: HoverEvent) => {
     setActiveId(id);
-    prewarm(id as Id<"thoughts">);
+    prewarm(id as Id<"thoughts">, hover);
   };
 
   const onPointerDown = (event: ReactPointerEvent<SVGSVGElement>) => {
@@ -456,7 +456,7 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
                     tabIndex={0}
                     aria-label={`${thought?.text ?? ""}, ${connected} connection${connected === 1 ? "" : "s"}${resting ? ", set down" : ""}`}
                     className={`cursor-pointer outline-none transition-opacity duration-200 ${activeId && !near ? "opacity-25" : ""}`}
-                    onPointerEnter={() => activateNode(node.id)}
+                    onPointerEnter={(e) => activateNode(node.id, e)}
                     onPointerLeave={() => setActiveId(null)}
                     onFocus={() => activateNode(node.id)}
                     onBlur={() => setActiveId(null)}

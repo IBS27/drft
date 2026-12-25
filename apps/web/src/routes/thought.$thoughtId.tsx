@@ -248,9 +248,9 @@ function ThoughtView() {
                         <Link
                           to="/thought/$thoughtId"
                           params={{ thoughtId: c.otherId }}
-                          onPointerEnter={() => {
+                          onPointerEnter={(e) => {
                             prewarm(id);
-                            prewarm(c.otherId);
+                            prewarm(c.otherId, e);
                           }}
                           onPointerDown={() => {
                             prewarm(id);

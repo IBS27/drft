@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
-import type { Id } from "@drft/backend/convex/_generated/dataModel";
+import type { ThoughtPrewarm } from "../thoughts/useThoughtPrewarm";
 import { ageLabel, firstLine } from "../thoughts/format";
 import { Moon } from "../ui/Icons";
 import { hitOptionId, type Hit } from "./useThoughtSearch";
@@ -43,7 +43,7 @@ export const FindResults = memo(function FindResults({
   setActive: (i: number) => void;
   now: number;
   go: (hit: Hit) => void;
-  prewarm: (thoughtId: Id<"thoughts">) => void;
+  prewarm: ThoughtPrewarm;
   listboxId: string;
 }) {
   const pattern = useMemo(() => buildHighlightPattern(query), [query]);
@@ -101,7 +101,7 @@ const HitRow = memo(function HitRow({
   divided: boolean;
   now: number;
   go: (hit: Hit) => void;
-  prewarm: (thoughtId: Id<"thoughts">) => void;
+  prewarm: ThoughtPrewarm;
   setActive: (i: number) => void;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
@@ -116,8 +116,8 @@ const HitRow = memo(function HitRow({
       aria-selected={active}
       type="button"
       onClick={() => go(hit)}
-      onPointerEnter={() => {
-        prewarm(hit._id);
+      onPointerEnter={(e) => {
+        prewarm(hit._id, e);
         setActive(index);
       }}
       onFocus={() => prewarm(hit._id)}
