@@ -1,5 +1,6 @@
 {
   "buildCommand": "bun run build:deploy",
+  "ignoreCommand": "[ \"$VERCEL_GIT_PREVIOUS_SHA\" != \"$VERCEL_GIT_COMMIT_SHA\" ] && git diff --quiet \"$VERCEL_GIT_PREVIOUS_SHA\" HEAD -- . ../landing ../../packages ../../package.json ../../bun.lock || exit 1",
   "headers": [
     {
       "source": "/(assets|_astro)/(.*)",
