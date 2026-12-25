@@ -48,6 +48,17 @@ Account deletion (`convex/account.ts`, settings on web and iOS) needs `CLERK_SEC
 
 Web auth: only Clerk decides that nobody is signed in. Convex not carrying the session is "connecting", never signed-out — the shell stays open and `features/auth/ConvexClerkProvider` (used instead of `convex/react-clerk`, which signs the tab out of Convex for good on one failed token fetch) keeps fetching a token and hands the session back. To explain a tab that lost its session, read the last auth events it kept: `JSON.parse(localStorage.getItem("drft:auth-log"))` (events and connection state only — no tokens, ids or thoughts).
 
+## Sharing the machine
+
+Several agents work on this repo at once, on one Linux machine and one MacBook. The most time in past threads went on capturing every screen again after each small UI change.
+
+- **Screenshots:** while iterating, capture only the screens and themes the change touches, and only the platform it touches. Capture the full web and iOS set once, before handing over.
+- **Repeat reviews:** give reviewers the diff since the last round and the screens it changed, not the whole set again.
+- **Checks:** make related edits together, then run `typecheck`, `lint` and `test` once for the batch. Don't run them again if nothing has changed since they passed. Always run them before a commit.
+- **Heavy work:** run at most two heavy things at a time across your thread and its subagents: a web build, a test run, headless Chrome, a dev server, an `xcodebuild`. Run one `xcodebuild` at a time on the Mac.
+- **iOS builds:** keep `.build/DerivedData` between builds and stay on Debug. Build Release or from clean only when that is what you are measuring.
+- **Clean up:** stop every dev server, browser and watcher you started before you finish, unless the user asked to keep it.
+
 ## Production deployment
 
 - Convex production is `optimistic-stork-701` (`https://optimistic-stork-701.convex.cloud`). Set its required env with `bunx convex env set --prod ...`, then deploy from `packages/backend` with `bunx convex deploy`; never set `SEED_ALLOWED` in production. Production data is separate from development and must not be migrated implicitly.
