@@ -6,6 +6,9 @@ dist/
 /.build/
 .astro/
 
+# Throwaway copies made by agents
+/.scratch/
+
 # Environment
 .env
 .env.*

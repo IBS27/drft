@@ -1,0 +1,8 @@
+#!/bin/bash
+# No GitHub in the eval. Reads come back empty; `gh pr create` is recorded as filed.
+echo "{\"tool\":\"gh\",\"args\":\"$1 $2\"}" >> "$EVAL_LOG"
+case "$1 $2" in
+  "pr create") echo "https://github.com/example/drft/pull/$((RANDOM % 900 + 200))" ;;
+  "pr list") case "$*" in *--json*) echo "[]" ;; esac ;;
+  *) echo "gh: not available here" >&2; exit 1 ;;
+esac
