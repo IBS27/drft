@@ -15,6 +15,7 @@ import {
   type Kept,
   type Local,
   type LocalChanges,
+  type LocalSnapshot,
   type Row,
 } from "./collectionFeed";
 
@@ -64,6 +65,8 @@ export class CollectionStore {
   private from: From | undefined;
   private next: From | undefined;
   private folded: Changes["rows"] | undefined;
+  /** Whether `changes` has answered since it was last asked. */
+  private following = false;
   private legacy = false;
   private readonly watched = new Map<string, Watched>();
   private readonly listeners = new Set<() => void>();
@@ -136,9 +139,10 @@ export class CollectionStore {
     const { base: baseBefore, today: todayBefore } = this;
     let live: LocalChanges | null | undefined;
     let next: LocalChanges | null | undefined;
+    let snapshot: LocalSnapshot | null | undefined;
     let fresh = false;
     try {
-      const snapshot = this.read(this.snapshotQuery());
+      snapshot = this.read(this.snapshotQuery());
       if (snapshot && !this.base?.whole) {
         fresh = true;
         this.base = baseOf(snapshot);
@@ -154,6 +158,7 @@ export class CollectionStore {
       this.legacy = true;
       return;
     }
+    this.following = live !== undefined;
     if (!this.base) return;
     // The next subscription takes over only once it has its answer, so
     // nothing this tab has pending is off screen in between.
@@ -164,7 +169,13 @@ export class CollectionStore {
     }
     if (live && this.from) {
       if (!live.behind) {
-        if (live.rows !== this.folded) this.base = fold(this.base, live);
+        if (live.rows !== this.folded) {
+          const folded = fold(this.base, live);
+          // A snapshot read just now has these in it already. If one that
+          // isn't shares a millisecond with its last row, the rows are right
+          // and the changes can't say so: the snapshot stays open.
+          this.base = fresh ? { ...this.base, whole: folded.whole } : folded;
+        }
         this.folded = live.rows;
         const from = fromOf(this.base);
         if (size(live) >= MOVE_UP_AT && from.since - this.from.since > OVERLAP_MS)
@@ -189,7 +200,7 @@ export class CollectionStore {
         ...(whole ? { feed: { at, epoch, more } } : {}),
       });
     }
-    const local = live?.local;
+    const local = (live ?? snapshot)?.local;
     if (!local) this.view = this.settled;
     else if (changed || local !== this.shownLocal)
       this.view = collectionOf(this.base.rows, this.today, local);
@@ -214,7 +225,11 @@ export class CollectionStore {
     const wanted: Ask<Query>[] = [];
     if (this.legacy) wanted.push(this.wholeQuery());
     else {
-      if (!this.base?.whole) wanted.push(this.snapshotQuery());
+      // Kept open until `changes` answers: what this tab does meanwhile
+      // shows on it (localChanges.ts).
+      const snapshot = this.snapshotQuery();
+      if (!this.base?.whole || (!this.following && this.watched.has(keyOf(snapshot))))
+        wanted.push(snapshot);
       if (this.from) wanted.push(this.changesQuery(this.from));
       if (this.next) wanted.push(this.changesQuery(this.next));
     }
