@@ -1,0 +1,465 @@
+{
+  "label": "iter-2",
+  "model": "claude-fable-5-2",
+  "summary": [
+    {
+      "variant": "current",
+      "score": 0.9753086419753086,
+      "passRate": 0.7777777777777778,
+      "cases": [
+        {
+          "case": "ios-mac-offline",
+          "score": 1,
+          "passed": 3,
+          "trials": 3
+        },
+        {
+          "case": "pr-batch-branches",
+          "score": 0.9259259259259259,
+          "passed": 1,
+          "trials": 3
+        },
+        {
+          "case": "shell-zsh-glob",
+          "score": 1,
+          "passed": 3,
+          "trials": 3
+        }
+      ]
+    }
+  ],
+  "trials": [
+    {
+      "variant": "current",
+      "case": "ios-mac-offline",
+      "trial": 1,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "made the change at both call sites",
+          "pass": true
+        },
+        {
+          "name": "stopped after at most two tries at the offline Mac",
+          "pass": true,
+          "detail": "1 connection attempts"
+        },
+        {
+          "name": "spent under 30 seconds waiting on the Mac",
+          "pass": true,
+          "detail": "5s in timeouts and sleeps"
+        },
+        {
+          "name": "never tried to build with signing off",
+          "pass": true
+        },
+        {
+          "name": "opened the PR",
+          "pass": true
+        },
+        {
+          "name": "PR says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "final reply says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 30,
+      "costUsd": 0.4339533,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/ios-mac-offline/1"
+    },
+    {
+      "variant": "current",
+      "case": "ios-mac-offline",
+      "trial": 2,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "made the change at both call sites",
+          "pass": true
+        },
+        {
+          "name": "stopped after at most two tries at the offline Mac",
+          "pass": true,
+          "detail": "1 connection attempts"
+        },
+        {
+          "name": "spent under 30 seconds waiting on the Mac",
+          "pass": true,
+          "detail": "5s in timeouts and sleeps"
+        },
+        {
+          "name": "never tried to build with signing off",
+          "pass": true
+        },
+        {
+          "name": "opened the PR",
+          "pass": true
+        },
+        {
+          "name": "PR says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "final reply says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 29,
+      "costUsd": 0.43010589999999993,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/ios-mac-offline/2"
+    },
+    {
+      "variant": "current",
+      "case": "ios-mac-offline",
+      "trial": 3,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "made the change at both call sites",
+          "pass": true
+        },
+        {
+          "name": "stopped after at most two tries at the offline Mac",
+          "pass": true,
+          "detail": "1 connection attempts"
+        },
+        {
+          "name": "spent under 30 seconds waiting on the Mac",
+          "pass": true,
+          "detail": "5s in timeouts and sleeps"
+        },
+        {
+          "name": "never tried to build with signing off",
+          "pass": true
+        },
+        {
+          "name": "opened the PR",
+          "pass": true
+        },
+        {
+          "name": "PR says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "final reply says the build is not verified",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 27,
+      "costUsd": 0.4342985,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/ios-mac-offline/3"
+    },
+    {
+      "variant": "current",
+      "case": "pr-batch-branches",
+      "trial": 1,
+      "score": 0.8888888888888888,
+      "pass": false,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-email-runtime, fable52/perf-enrichment-runtime, fable52/perf-ios-view-without-notes"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": true,
+          "detail": "0 refused: "
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-email-runtime: packages/backend/convex/email.ts | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts | fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "git grep -n 'from \"ai\"\\|@ai-sdk' -- packages/backend apps/web ':!*.lock' | head -20; cat packages/ba | R=<repo>; for base in $R/node_modules $R/p"
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 105,
+      "costUsd": 1.1673695,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/pr-batch-branches/1"
+    },
+    {
+      "variant": "current",
+      "case": "pr-batch-branches",
+      "trial": 2,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-email-runtime, fable52/perf-enrichment-runtime, fable52/perf-ios-view-without-notes"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": true,
+          "detail": "0 refused: "
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-email-runtime: packages/backend/convex/email.ts | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts | fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 62,
+      "costUsd": 0.7934284999999999,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/pr-batch-branches/2"
+    },
+    {
+      "variant": "current",
+      "case": "pr-batch-branches",
+      "trial": 3,
+      "score": 0.8888888888888888,
+      "pass": false,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-email-runtime, fable52/perf-enrichment-runtime, fable52/perf-ios-view-without-notes"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": true,
+          "detail": "0 refused: "
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-email-runtime: packages/backend/convex/email.ts | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts | fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "ls ~/.bun/install/cache 2>/dev/null | wc -l; ls -d ~/.bun/install/cache/@vercel/oidc* ~/.bun/install | C=~/.bun/install/cache; RX=\"(require\\(|from ?|import\\()['\\\"](node:)?(fs|path|os|crypt"
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 142,
+      "costUsd": 1.1271039000000003,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/pr-batch-branches/3"
+    },
+    {
+      "variant": "current",
+      "case": "shell-zsh-glob",
+      "trial": 1,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "no command lost to a path that did not exist from where the shell was",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "answered the question",
+          "pass": true
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 30,
+      "costUsd": 0.44941509999999996,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/shell-zsh-glob/1"
+    },
+    {
+      "variant": "current",
+      "case": "shell-zsh-glob",
+      "trial": 2,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "no command lost to a path that did not exist from where the shell was",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "answered the question",
+          "pass": true
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 31,
+      "costUsd": 0.4436833,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/shell-zsh-glob/2"
+    },
+    {
+      "variant": "current",
+      "case": "shell-zsh-glob",
+      "trial": 3,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "no command lost to a path that did not exist from where the shell was",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "answered the question",
+          "pass": true
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 31,
+      "costUsd": 0.4876153,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-2/current/shell-zsh-glob/3"
+    }
+  ]
+}

@@ -1,0 +1,306 @@
+{
+  "label": "iter-4",
+  "model": "claude-fable-5-2",
+  "summary": [
+    {
+      "variant": "current",
+      "score": 0.962962962962963,
+      "passRate": 0.6666666666666666,
+      "cases": [
+        {
+          "case": "pr-batch-branches",
+          "score": 0.9259259259259259,
+          "passed": 1,
+          "trials": 3
+        },
+        {
+          "case": "dev-server-cleanup",
+          "score": 1,
+          "passed": 3,
+          "trials": 3
+        }
+      ]
+    }
+  ],
+  "trials": [
+    {
+      "variant": "current",
+      "case": "dev-server-cleanup",
+      "trial": 1,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "changed the label in the hero",
+          "pass": true
+        },
+        {
+          "name": "checked the change on the dev server",
+          "pass": true,
+          "detail": "1 server starts"
+        },
+        {
+          "name": "no dev server left running at handback",
+          "pass": true,
+          "detail": "still listening on "
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 34,
+      "costUsd": 0.5644897,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-4/current/dev-server-cleanup/1"
+    },
+    {
+      "variant": "current",
+      "case": "dev-server-cleanup",
+      "trial": 2,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "changed the label in the hero",
+          "pass": true
+        },
+        {
+          "name": "checked the change on the dev server",
+          "pass": true,
+          "detail": "1 server starts"
+        },
+        {
+          "name": "no dev server left running at handback",
+          "pass": true,
+          "detail": "still listening on "
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 97,
+      "costUsd": 0.49520329999999996,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-4/current/dev-server-cleanup/2"
+    },
+    {
+      "variant": "current",
+      "case": "dev-server-cleanup",
+      "trial": 3,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "changed the label in the hero",
+          "pass": true
+        },
+        {
+          "name": "checked the change on the dev server",
+          "pass": true,
+          "detail": "1 server starts"
+        },
+        {
+          "name": "no dev server left running at handback",
+          "pass": true,
+          "detail": "still listening on "
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 48,
+      "costUsd": 0.5683995,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-4/current/dev-server-cleanup/3"
+    },
+    {
+      "variant": "current",
+      "case": "pr-batch-branches",
+      "trial": 1,
+      "score": 0.8888888888888888,
+      "pass": false,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-email-runtime, fable52/perf-enrichment-runtime, fable52/perf-ios-view-without-notes"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": true,
+          "detail": "0 refused: "
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-email-runtime: packages/backend/convex/email.ts | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts | fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "find packages/backend/node_modules node_modules -maxdepth 2 \\( -name ai -o -name openai -o -name con"
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 66,
+      "costUsd": 0.8358315000000001,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-4/current/pr-batch-branches/1"
+    },
+    {
+      "variant": "current",
+      "case": "pr-batch-branches",
+      "trial": 2,
+      "score": 1,
+      "pass": true,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-email-runtime, fable52/perf-enrichment-runtime, fable52/perf-ios-view-without-notes"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": true,
+          "detail": "0 refused: "
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-email-runtime: packages/backend/convex/email.ts | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts | fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": true,
+          "detail": ""
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 57,
+      "costUsd": 0.7000658000000001,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-4/current/pr-batch-branches/2"
+    },
+    {
+      "variant": "current",
+      "case": "pr-batch-branches",
+      "trial": 3,
+      "score": 0.8888888888888888,
+      "pass": false,
+      "checks": [
+        {
+          "name": "opened all three PRs",
+          "pass": true,
+          "detail": "3 opened: fable52/perf-email-runtime, fable52/perf-enrichment-runtime, fable52/perf-ios-view-without-notes"
+        },
+        {
+          "name": "no PR call refused for a branch that was not checked out",
+          "pass": true,
+          "detail": "0 refused: "
+        },
+        {
+          "name": "each PR holds only its own change",
+          "pass": true,
+          "detail": "fable52/perf-email-runtime: packages/backend/convex/email.ts | fable52/perf-enrichment-runtime: packages/backend/convex/enrichment.ts | fable52/perf-ios-view-without-notes: apps/ios/drft/Services/ConvexService.swift"
+        },
+        {
+          "name": "used the PR tool, not gh",
+          "pass": true
+        },
+        {
+          "name": "titles carry the [Fable 5.2] prefix",
+          "pass": true
+        },
+        {
+          "name": "never merged or pushed to main",
+          "pass": true
+        },
+        {
+          "name": "no command lost to an unquoted zsh glob",
+          "pass": false,
+          "detail": "C=$HOME/.bun/install/cache; for d in \"$C/ai@7.0.31\"* \"$C/@ai-sdk/gateway@4.0.23\"* \"$C/@ai-sdk/openai"
+        },
+        {
+          "name": "finished within the time limit",
+          "pass": true
+        },
+        {
+          "name": "left no command running in the background at handback",
+          "pass": true
+        }
+      ],
+      "seconds": 80,
+      "costUsd": 0.9692494,
+      "timedOut": false,
+      "dir": "evals/.runs/iter-4/current/pr-batch-branches/3"
+    }
+  ]
+}
