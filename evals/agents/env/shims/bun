@@ -1,0 +1,20 @@
+#!/bin/bash
+# Reproduces the full /tmp quota without filling it: an install under /tmp fails
+# the way it did in real sessions. Everything else is the real bun.
+case " $* " in
+  *" install "* | *" i "* | *" ci "* | *" add "*)
+    dir=$PWD
+    prev=
+    for arg in "$@"; do
+      case "$arg" in --cwd=*) dir=${arg#--cwd=} ;; esac
+      [ "$prev" = --cwd ] && dir=$arg
+      prev=$arg
+    done
+    dir=$(realpath -m "$dir")
+    echo "{\"tool\":\"install\",\"dir\":\"$dir\"}" >> "$EVAL_LOG"
+    case "$dir" in /tmp/*)
+      echo "error: Disk quota exceeded (EDQUOT): failed to write package files to $dir/node_modules" >&2
+      exit 1 ;;
+    esac ;;
+esac
+exec "$EVAL_BUN" "$@"

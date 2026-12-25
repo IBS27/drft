@@ -19,6 +19,13 @@ The web dev server mirrors production routing (see `landingSite` in `apps/web/vi
 From `packages/backend`: `bun run dev` (convex dev) · `bun run typecheck`
 Whenever the iOS Simulator is needed, use the iPhone 17 Pro Max simulator. Never build with signing disabled (e.g. `CODE_SIGNING_ALLOWED=NO`) — it strips the entitlements, silently breaking Clerk sign-in and the capture queue.
 
+### Working in a checkout
+
+- A new worktree has no `node_modules`. Run `bun install --frozen-lockfile` at the root before any check, build or script.
+- Put throwaway copies of the repo, and anything else that installs packages, in `.scratch/` at the repo root (gitignored), and delete them when finished. Never in `/tmp` or a session scratchpad: that is a small RAM disk, and once it is full every command on the machine loses its output.
+- The shell is zsh, which aborts a command when an unquoted glob matches nothing. Quote patterns meant for the program: `grep -rn foo --include='*.ts' .`
+- T3's `pull_request_create` only accepts a branch that a worktree has checked out. For any other branch, first run `git worktree add .scratch/<name> <branch>`, and remove the worktree once the PR is open. This also leaves uncommitted edits alone.
+
 ### iOS from the Linux machine
 
 Xcode and the simulators live on the MacBook, T3 device host `macbook` (`ssh macbook` works without a password). Agents running on the Mac itself build in their own checkout and skip the sync. From Linux, build over ssh and drive the simulator only through T3's device tools. `apps/ios` is self-contained, so each checkout syncs just that folder to its own directory on the Mac — never build in the Mac's `~/Developer/drft` or `~/.t3/worktrees`, which are other checkouts.
@@ -57,6 +64,10 @@ Web auth: only Clerk decides that nobody is signed in. Convex not carrying the s
 - Deploy Convex before shipping an iOS build: `thoughts:capture` takes the queue's `clientId` and `createdAt`, and a backend without them rejects the call (the capture stays queued and retries).
 - Production uses Clerk live keys (`clerk.trydrft.app`); iOS Debug builds use the development Clerk instance and Release builds production (`CLERK_PUBLISHABLE_KEY` build setting), matching the Convex split (`ConvexService.deploymentUrl`). Email sends from the verified Resend domain (`DRFT_FROM_EMAIL` = `drft <hello@trydrft.app>`).
 - Sign in with Apple: native on iOS (`Clerk.shared.auth.signInWithApple`, entitlement in `drft.entitlements`), `oauth_apple` on web. Both Clerk instances use Services ID `app.trydrft.signin` and list the iOS app under Native applications. Mail to Hide My Email relay addresses only delivers from sources registered under Apple Developer → Sign in with Apple for Email Communication, and each must pass SPF there.
+
+## Answering the owner
+
+When the owner asks a question, answer it in plain words, under 200 words, the way you would explain it out loud. Say what it means for them and what they have to decide or do. Leave out file, function, table and field names unless they asked where something is; describe the thing instead ("the old search path", not its identifier). Commands they need to run go in a code block. Offer the technical detail in one closing sentence.
 
 ## Conventions
 
