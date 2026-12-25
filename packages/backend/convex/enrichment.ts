@@ -1,12 +1,9 @@
-"use node";
-
 import { v } from "convex/values";
-import { embedMany } from "ai";
 import { internalAction } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
-import { EMBEDDING_MODEL, openaiProvider } from "./ai/models";
+import { embedTexts } from "./ai/models";
 import { LINK_CANDIDATES } from "./ai/limits";
 
 type BackfillEmbeddingsResult = {
@@ -47,11 +44,7 @@ async function enrichThoughts(ctx: ActionCtx, thoughtIds: Id<"thoughts">[]) {
     { thoughtIds },
   );
   if (thoughts.length === 0) return;
-  const openai = openaiProvider();
-  const { embeddings } = await embedMany({
-    model: openai.textEmbedding(EMBEDDING_MODEL),
-    values: thoughts.map((t) => t.text),
-  });
+  const embeddings = await embedTexts(thoughts.map((t) => t.text));
 
   for (let i = 0; i < thoughts.length; i++) {
     const { _id: thoughtId, userId } = thoughts[i];
@@ -126,11 +119,7 @@ export const backfillEmbeddings = internalAction({
 
     let embedded = 0;
     if (thoughts.page.length > 0) {
-      const openai = openaiProvider();
-      const { embeddings } = await embedMany({
-        model: openai.textEmbedding(EMBEDDING_MODEL),
-        values: thoughts.page.map((t) => t.text),
-      });
+      const embeddings = await embedTexts(thoughts.page.map((t) => t.text));
       for (let i = 0; i < thoughts.page.length; i++) {
         await ctx.runMutation(internal.store.patchThoughtEmbedding, {
           thoughtId: thoughts.page[i]._id,

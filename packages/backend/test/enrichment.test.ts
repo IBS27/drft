@@ -5,14 +5,23 @@ import type { Id } from "../convex/_generated/dataModel";
 import { migratedDeployment } from "./helpers";
 import type { Setup } from "./helpers";
 
-const { directions, embedMany } = vi.hoisted(() => {
-  const directions = new Map<string, number[]>();
-  const embedMany = vi.fn(async ({ values }: { values: string[] }) => ({
-    embeddings: values.map((text) => directions.get(text) ?? [0, 0, 0, 1]),
-  }));
-  return { directions, embedMany };
-});
-vi.mock("ai", () => ({ embedMany }));
+const directions = new Map<string, number[]>();
+
+type Sent = { model: string; input: string[]; encoding_format: string };
+const sent = (call: Parameters<typeof fetch>): Sent => JSON.parse(String(call[1]?.body));
+
+// OpenAI's embeddings endpoint, answering in reverse: only `index` says
+// which text an embedding belongs to.
+const openai = vi.fn<typeof fetch>(async (...call) =>
+  Response.json({
+    data: sent(call)
+      .input.map((text, index) => ({
+        index,
+        embedding: directions.get(text) ?? [0, 0, 0, 1],
+      }))
+      .reverse(),
+  }),
+);
 
 const A = "user_a";
 const B = "user_b";
@@ -77,12 +86,14 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.stubEnv("OPENAI_API_KEY", "sk-test");
   directions.clear();
-  embedMany.mockClear();
+  openai.mockClear();
+  vi.stubGlobal("fetch", openai);
 });
 
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
 });
 
 describe("enrichment", () => {
@@ -141,9 +152,13 @@ describe("enrichment", () => {
     const t = await migratedDeployment();
     const near = await embedded(t, A, "near", toward(0.9));
 
-    const id = await capture(t, A, "new", toward(1));
-    await t.action(internal.enrichment.enrich, { thoughtId: id });
-    expect(embedMany).not.toHaveBeenCalled();
+    const neverAsked = await capture(t, B, "theirs", toward(1));
+    await t.action(internal.enrichment.enrich, { thoughtId: neverAsked });
+    await allow(t, A);
+    const id = await as(t, A).mutation(api.thoughts.capture, { text: "new" });
+    await as(t, A).mutation(api.consent.setAiConnections, { allowed: false });
+    await t.finishAllScheduledFunctions(vi.runAllTimers);
+    expect(openai).not.toHaveBeenCalled();
 
     const hit = await t.run((ctx) =>
       ctx.db
@@ -176,11 +191,14 @@ describe("enrichment", () => {
     await as(t, A).mutation(api.consent.setAiConnections, { allowed: true });
     await t.finishAllScheduledFunctions(vi.runAllTimers);
 
-    expect(embedMany.mock.calls.flatMap(([call]) => call.values)).toEqual([
-      "first",
-      "second",
-      "alone",
+    expect(openai.mock.calls.map(sent)).toEqual([
+      {
+        model: "text-embedding-3-small",
+        input: ["first", "second", "alone"],
+        encoding_format: "float",
+      },
     ]);
+    expect(await embeddingRows(t, alone)).toEqual([{ userId: A, embedding: [0, 0, 1, 0] }]);
     for (const id of [existing, first, second, alone]) {
       expect(await embeddingRows(t, id)).toHaveLength(1);
     }
@@ -188,5 +206,25 @@ describe("enrichment", () => {
 
     const pairs = (await links(t)).map((link) => `${link.fromId} -> ${link.toId}`).sort();
     expect(pairs).toEqual([`${first} -> ${existing}`, `${second} -> ${existing}`, `${second} -> ${first}`].sort());
+  });
+
+  it("retries a rate limit after the wait it asks for, but not a rejected request", async () => {
+    const t = await start();
+    openai.mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { "retry-after": "7" } }),
+    );
+    const before = Date.now();
+    const id = await capture(t, A, "limited", toward(1));
+    expect(openai).toHaveBeenCalledTimes(2);
+    expect(Date.now() - before).toBeGreaterThanOrEqual(7_000);
+    expect(await embeddingRows(t, id)).toHaveLength(1);
+
+    const rejected = await as(t, A).mutation(api.thoughts.capture, { text: "private words" });
+    openai.mockClear();
+    openai.mockResolvedValueOnce(new Response("private words sk-test", { status: 400 }));
+    await expect(
+      t.action(internal.enrichment.enrich, { thoughtId: rejected }),
+    ).rejects.toThrow(/^OpenAI embeddings failed after 1 attempt\(s\): HTTP 400$/);
+    expect(openai).toHaveBeenCalledTimes(1);
   });
 });
