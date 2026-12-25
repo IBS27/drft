@@ -7,9 +7,10 @@ import type { Setup } from "./helpers";
 
 const { directions, embedMany } = vi.hoisted(() => {
   const directions = new Map<string, number[]>();
-  const embedMany = vi.fn(async ({ values }: { values: string[] }) => ({
-    embeddings: values.map((text) => directions.get(text) ?? [0, 0, 0, 1]),
-  }));
+  const embedMany = vi.fn(async ({ values }: { values: string[] }) => {
+    if (values.includes("refused")) throw new Error("refused by the provider");
+    return { embeddings: values.map((text) => directions.get(text) ?? [0, 0, 0, 1]) };
+  });
   return { directions, embedMany };
 });
 vi.mock("ai", () => ({ embedMany }));
@@ -159,6 +160,30 @@ describe("enrichment", () => {
     });
     expect(await embeddingRows(t, id)).toEqual([]);
     expect(await links(t)).toEqual([]);
+  });
+
+  it("connects a batch one by one when the provider refuses it together", async () => {
+    const t = await start();
+    directions.set("first", toward(1));
+    directions.set("second", toward(0.9));
+    const texts = ["first", "refused", "second"];
+    const outcomes = await as(t, A).mutation(api.thoughts.captureMany, {
+      userId: A,
+      captures: texts.map((text, i) => ({ text, clientId: `${i}`, createdAt: Date.now() })),
+    });
+    for (let second = 0; second < 40; second++) {
+      vi.advanceTimersByTime(1_000);
+      await t.finishInProgressScheduledFunctions();
+    }
+
+    const [first, refused, second] = (outcomes ?? []).map((o) => {
+      if ("refused" in o) throw new Error("fixture");
+      return o.thoughtId;
+    });
+    expect(await embeddingRows(t, refused)).toEqual([]);
+    expect(await links(t)).toEqual([{ fromId: second, toId: first, score: 0.9, userId: A }]);
+    // The batch, then each once: a refused text is not tried forever.
+    expect(embedMany).toHaveBeenCalledTimes(4);
   });
 
   it("catches up unembedded thoughts for the consenting user when permission is granted", async () => {

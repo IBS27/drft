@@ -291,7 +291,9 @@ private actor CaptureQueueStore {
         prepareDirectory(paths.dir)
 
         do {
-            let data = try encoded(records)
+            // Starts on a fresh line, in case the last write was cut short:
+            // joined to its remains, the first record would be unreadable.
+            let data = try Data([0x0A]) + encoded(records)
             if fileManager.fileExists(atPath: paths.log.path) {
                 let handle = try FileHandle(forWritingTo: paths.log)
                 defer { try? handle.close() }
@@ -463,9 +465,6 @@ final class CaptureQueue {
     /// How many of the next thoughts to send one by one, because the server
     /// turned down the batch they were in.
     private var sendAlone = 0
-    /// The thought whose own send last failed. It goes as a batch of one next
-    /// time: only a batch says whether a thought is refused for good.
-    private var failedID: UUID?
     private var retryDelay: Int64 = 1
     private var retryTask: Task<Void, Never>?
     private var activeTask: Task<Void, Never>?
@@ -486,7 +485,8 @@ final class CaptureQueue {
             let nonEmpty = await store.preload()
             await MainActor.run {
                 guard let self else { return }
-                if !nonEmpty && !self.isFlushing && self.pendingEnqueueCount == 0 {
+                // Any thought kept since launch came after this answer.
+                if !nonEmpty && self.enqueueTailTask == nil {
                     self.mayHavePendingItems = false
                 } else if nonEmpty {
                     self.mayHavePendingItems = true
@@ -586,6 +586,7 @@ final class CaptureQueue {
     }
 
     private func sendQueuedItems() async {
+        var storeHasItems = true
         repeat {
             flushAgain = false
             sendAlone = 0
@@ -616,27 +617,28 @@ final class CaptureQueue {
             if authenticatedUserID != nil, authenticatedUserID != ownerID {
                 flushAgain = true
             }
+            // Inside the loop: a thought saved while this is being answered
+            // asks for another round, and nobody would hear it afterwards.
+            storeHasItems = await store.hasItems()
         } while flushAgain
 
-        let storeHasItems = await store.hasItems()
         mayHavePendingItems = pendingEnqueueCount > 0 || storeHasItems
         retryDelay = 1
     }
 
     /// Sends the thoughts and settles them on disk. False means try again
     /// later; they are all still queued.
+    ///
+    /// Even one thought goes as a batch, because a batch names its owner. The
+    /// client holds a mutation while it is offline and sends it as whoever is
+    /// signed in when it's back; only the server can tell that it's not them.
     private func sendItems(_ batch: [CaptureQueueItem], ownerID: String) async -> Bool {
-        if sendAlone > 0 || (batch.count == 1 && batch[0].id != failedID) {
-            let item = batch[0]
-            sendAlone = max(0, sendAlone - 1)
-            do {
-                _ = try await send(item.pendingCapture)
-            } catch {
-                failedID = item.id
-                return false
-            }
-            guard authenticatedUserID == ownerID else { return false }
-            return await store.settle(kept: [item.id], refused: [])
+        if sendAlone > 0 {
+            sendAlone -= 1
+            guard (try? await send(batch[0].pendingCapture)) != nil,
+                authenticatedUserID == ownerID
+            else { return false }
+            return await store.settle(kept: [batch[0].id], refused: [])
         }
 
         do {
