@@ -4,13 +4,13 @@ import type { OptimisticLocalStore } from "convex/browser";
 import type { ConvexReactClient } from "convex/react";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseKept, type LocalChanges } from "../../../apps/web/src/features/thoughts/collectionFeed";
+import { parseKept, type Collection, type LocalChanges } from "../../../apps/web/src/features/thoughts/collectionFeed";
 import { CollectionStore } from "../../../apps/web/src/features/thoughts/collectionStore";
 import { showCaptured, showHeld } from "../../../apps/web/src/features/thoughts/localChanges";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
-import { DAY, HOUR, modules, type Setup } from "./helpers";
+import { DAY, HOUR, MINUTE, modules, type Setup } from "./helpers";
 
 // The web's half of the feed (apps/web) against the real handlers: whatever
 // happens, a tab following `changes` must show what `collection` answers.
@@ -38,6 +38,8 @@ class Tab {
   user = A;
   without: string[] = [];
   store!: CollectionStore;
+  /** What was on screen, change by change, since the page was opened. */
+  seen: (Collection | undefined)[] = [];
   private close: () => void = () => {};
 
   constructor(private readonly t: Setup) {
@@ -77,7 +79,8 @@ class Tab {
     this.store = new CollectionStore(this.client, A, date, kept, (next) => {
       this.kept = JSON.stringify(next);
     });
-    this.close = this.store.subscribe(() => {});
+    this.seen = [];
+    this.close = this.store.subscribe(() => this.seen.push(this.store.getView()));
   }
 
   async round(alter: (value: unknown) => unknown = (value) => value) {
@@ -101,8 +104,11 @@ class Tab {
 
 const whole = (t: Setup, date = TODAY) => as(t).query(api.thoughts.collection, { date });
 
+// Kept a day ago, the newest of them changed since: a tab follows from there,
+// not from when they were all new.
 async function plant(t: Setup, count: number) {
-  return await t.run(async (ctx) => {
+  vi.setSystemTime(NOW - DAY);
+  const ids = await t.run(async (ctx) => {
     const ids: Id<"thoughts">[] = [];
     for (let i = 0; i < count; i++)
       ids.push(
@@ -111,10 +117,13 @@ async function plant(t: Setup, count: number) {
           text: `thought ${i}`,
           createdAt: NOW - 40 * DAY + i * HOUR,
           status: "open",
+          ...(i === count - 1 ? { changedAt: NOW - HOUR } : {}),
         }),
       );
     return ids;
   });
+  vi.setSystemTime(NOW);
+  return ids;
 }
 
 describe("following the collection", () => {
@@ -200,8 +209,8 @@ describe("following the collection", () => {
       // The second tab is away for long stretches.
       for (let j = Math.floor(random() * 4); j >= 0; j--) {
         // A transaction commits after others that read a later clock.
-        clock += Math.floor(random() * 40_000);
-        vi.setSystemTime(clock - Math.floor(random() * 50_000));
+        clock += Math.floor(random() * 90_000);
+        vi.setSystemTime(clock - Math.floor(random() * 5 * MINUTE));
         await pick(step)();
       }
       const follow = random() < 0.1 ? tabs : [tabs[0]];
@@ -221,7 +230,7 @@ describe("following the collection", () => {
     const tab = new Tab(t);
     await tab.settle();
     for (let i = 0; i < 35; i++) {
-      vi.advanceTimersByTime(30_000);
+      vi.advanceTimersByTime(3 * MINUTE);
       await as(t).mutation(api.thoughts.hold, { thoughtId: ids[i] });
       await tab.settle();
       for (const { value } of tab.open.values())
@@ -234,30 +243,65 @@ describe("following the collection", () => {
     expect(tab.store.getView()).toEqual(await whole(t));
   });
 
-  it("takes a snapshot again after more changes than it can be told, or a new day", async () => {
+  it("hears of a thought however it was added", async () => {
+    const t = convexTest(schema, modules);
+    await plant(t, 3);
+    const tab = new Tab(t);
+    await tab.settle();
+    vi.advanceTimersByTime(HOUR);
+    // As a writer would that knows nothing of the feed.
+    await t.run((ctx) =>
+      ctx.db.insert("thoughts", { userId: A, text: "new", createdAt: Date.now(), status: "open" }),
+    );
+    await tab.settle();
+    expect(tab.store.getView()?.thoughts[0].preview).toBe("new");
+    expect(tab.store.getView()).toEqual(await whole(t));
+  });
+
+  it("follows the snapshot itself while more changes than it can be told", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await plant(t, 5);
+    const tab = new Tab(t);
+    await tab.settle();
+    // One of these is this tab's own: pending until the round it lands in.
+    const pending = {
+      captured: [{ _id: "pending" as Id<"thoughts">, preview: "0", createdAt: NOW }],
+      held: new Map(),
+    };
+    await tab.round((value) => ({ ...(value as LocalChanges), local: pending }));
+    for (let i = 0; i < 201; i++) await as(t).mutation(api.thoughts.capture, { text: `${i}` });
+    await tab.settle();
+    expect(tab.store.getView()).toEqual(await whole(t));
+    // It never left the screen, nor did the rows.
+    for (const view of tab.seen.slice(tab.seen.findIndex((v) => v?.thoughts[0]?.preview === "0")))
+      expect(view?.thoughts.filter((row) => row.preview === "0")).toHaveLength(1);
+
+    // All within the last minutes: there is no place to ask from yet.
+    await as(t).mutation(api.thoughts.hold, { thoughtId: ids[0] });
+    await tab.settle();
+    expect(tab.store.getView()).toEqual(await whole(t));
+    expect([...tab.open.values()].map((w) => getFunctionName(w.query)).sort()).toEqual([
+      "thoughts:changes",
+      "thoughts:snapshot",
+    ]);
+    // Then there is.
+    vi.advanceTimersByTime(HOUR);
+    await as(t).mutation(api.thoughts.letGo, { thoughtId: ids[0] });
+    await tab.settle();
+    expect([...tab.open.values()].map((w) => getFunctionName(w.query))).toEqual(["thoughts:changes"]);
+    expect(tab.store.getView()).toEqual(await whole(t));
+    expect(tab.asked).not.toContain("thoughts:collection");
+  });
+
+  it("checks its rows against a new snapshot on a new day", async () => {
     const t = convexTest(schema, modules);
     await plant(t, 5);
     const tab = new Tab(t);
-    await as(t).mutation(api.thoughts.capture, { text: "one" });
     await tab.settle();
-    vi.advanceTimersByTime(2 * 60_000);
-    for (let i = 0; i < 201; i++) await as(t).mutation(api.thoughts.capture, { text: `${i}` });
-    await tab.round();
-    // The rows it had stay up meanwhile.
-    expect(tab.store.getView()?.thoughts).toHaveLength(6);
-    await tab.settle();
-    expect(tab.store.getView()).toEqual(await whole(t));
-    // All of it within the last minute: no place to follow from yet.
-    expect(tab.asked.at(-1)).toBe("thoughts:collection");
-    vi.advanceTimersByTime(2 * 60_000);
-    await as(t).mutation(api.thoughts.capture, { text: "later" });
-    await tab.settle();
-    expect(tab.store.getView()).toEqual(await whole(t));
-
     tab.load("2026-11-03");
-    expect(tab.store.getView()?.thoughts).toHaveLength(208);
+    expect(tab.store.getView()?.thoughts).toHaveLength(5);
     await tab.settle();
-    expect(tab.asked.at(-1)).toBe("thoughts:changes");
+    expect(tab.asked.filter((name) => name === "thoughts:snapshot")).toHaveLength(2);
     expect(tab.store.getView()).toEqual(await whole(t, "2026-11-03"));
   });
 
@@ -327,17 +371,35 @@ describe("following the collection", () => {
     expect(tab.kept).toBeUndefined();
   });
 
-  it("falls back to the whole answer on a deployment without the feed", async () => {
+  // A deployment without them, one that throws to turn the feed off, a fault.
+  it.each([
+    ["both", ["thoughts:snapshot", "thoughts:changes"]],
+    ["the snapshot", ["thoughts:snapshot"]],
+    ["the changes", ["thoughts:changes"]],
+  ])("falls back to the whole answer when the server refuses %s", async (_, refused) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const t = convexTest(schema, modules);
     await plant(t, 3);
+
+    // From the start, with nothing stored.
+    const cold = new Tab(t);
+    cold.without = refused;
+    await cold.settle();
+    expect(cold.store.getView()).toEqual(await whole(t));
+
+    // While followed, and at the next load, and on a day that needs a snapshot.
     const tab = new Tab(t);
-    tab.without = ["thoughts:snapshot", "thoughts:changes"];
     await tab.settle();
-    expect(tab.store.getView()).toEqual(await whole(t));
-    await as(t).mutation(api.thoughts.capture, { text: "new" });
-    await tab.settle();
-    expect(tab.store.getView()).toEqual(await whole(t));
+    tab.without = refused;
+    for (const reload of [undefined, TODAY, "2026-11-03"]) {
+      if (reload) tab.load(reload);
+      const date = reload ?? TODAY;
+      const rows = tab.store.getView()!.thoughts.length;
+      await as(t).mutation(api.thoughts.capture, { text: "new" });
+      await tab.settle();
+      expect(tab.store.getView()).toEqual(await whole(t, date));
+      for (const view of tab.seen) expect(view?.thoughts.length).toBeGreaterThanOrEqual(rows);
+    }
   });
 
   it("shows what this tab has pending without storing it", async () => {
@@ -389,6 +451,7 @@ describe("following the collection", () => {
     ["rows that aren't rows", { date: TODAY, answer: { thoughts: [{ _id: 1 }], resurfacedId: null } }],
     ["the shape from before the feed", { date: TODAY, answer: { thoughts: [], resurfacedId: null } }],
     ["a feed that isn't one", { date: TODAY, answer: { thoughts: [], resurfacedId: null }, feed: { at: "9", epoch: 0, more: false } }],
+    ["an epoch that is over", { date: TODAY, answer: { thoughts: [], resurfacedId: null }, feed: { at: NOW, epoch: 1, more: false } }],
     ["a place the server never reached", { date: TODAY, answer: { thoughts: [], resurfacedId: null }, feed: { at: 9e15, epoch: 0, more: false } }],
   ])("recovers from storage holding %s", async (_, stored) => {
     const t = convexTest(schema, modules);

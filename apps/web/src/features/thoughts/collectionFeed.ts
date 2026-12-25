@@ -16,9 +16,11 @@ export const LIMIT = 500;
 
 // How far before the last change seen to ask from. A change is stamped when
 // its transaction starts and seen when it commits, so an earlier stamp can
-// still turn up later (the backend's collectionFeed.ts). Only ever subtracted
-// from the server's own stamps: this device's clock has no part in it.
-export const OVERLAP_MS = 60_000;
+// still turn up later. How much earlier is up to Convex: a mutation gets 1 s of
+// its own and 15 s in the database, and conflicts older than 5 min are no
+// longer resolved but refused. Only ever subtracted from the server's own
+// stamps: this device's clock has no part in it.
+export const OVERLAP_MS = 6 * 60_000;
 
 /** Where to follow `changes` from. */
 export type From = { epoch: number; since: number };

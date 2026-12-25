@@ -17,6 +17,7 @@ import {
   type LocalChanges,
   type LocalSnapshot,
   type Row,
+  type Snapshot,
 } from "./collectionFeed";
 
 // This many changes are re-sent with each new one before the subscription
@@ -32,7 +33,7 @@ const keyOf = ({ query, args }: Ask<Query>) =>
 
 const size = ({ rows, gone }: Changes) => rows.length + gone.length;
 
-const sameFrom = (a: From, b: From) => a.epoch === b.epoch && a.since === b.since;
+const captures = (local: Local | undefined) => local?.captured.length ?? 0;
 
 const sameRow = (a: Row | null, b: Row | null) =>
   a?._id === b?._id && a?.heldAt === b?.heldAt;
@@ -46,9 +47,11 @@ const sameRow = (a: Row | null, b: Row | null) =>
 // might slip past the feed (rows edited by hand on the dashboard, say) is
 // put right by the next day.
 //
-// If the server refuses either query (a deployment without them), or so much
-// changed within the last minute that no place to follow from is recent
-// enough, it follows `thoughts:collection` instead, whole answers and all.
+// When so much changed just now that no place to follow from is recent
+// enough, the snapshot stays open and is followed itself until there is one.
+//
+// If the server refuses either query, for whatever reason, it follows
+// `thoughts:collection` instead, whole answers and all.
 //
 // Convex answers every open query as of one moment, so a snapshot and
 // changes read together can be laid over each other in either order.
@@ -65,7 +68,9 @@ export class CollectionStore {
   private from: From | undefined;
   private next: From | undefined;
   private folded: Changes["rows"] | undefined;
-  /** Whether `changes` has answered since it was last asked. */
+  /** The open snapshot's rows, once they are in `base`. */
+  private taken: Snapshot["thoughts"] | undefined;
+  /** Whether the changes can be told from `from`. */
   private following = false;
   private legacy = false;
   private readonly watched = new Map<string, Watched>();
@@ -113,6 +118,8 @@ export class CollectionStore {
       if (this.listeners.size > 0) return;
       for (const { stop } of this.watched.values()) stop();
       this.watched.clear();
+      this.taken = undefined;
+      this.following = false;
       this.next = undefined;
       this.from = this.base && fromOf(this.base);
     };
@@ -130,36 +137,28 @@ export class CollectionStore {
     for (const listener of this.listeners) listener();
   };
 
-  // Brings the rows up to what the open subscriptions say now.
+  // Brings the rows up to what the open subscriptions say now. Whatever goes
+  // wrong, what is on screen stays until `thoughts:collection` has answered.
   private take(): void {
     if (this.legacy) {
       this.takeLegacy();
       return;
     }
-    const { base: baseBefore, today: todayBefore } = this;
-    let live: LocalChanges | null | undefined;
-    let next: LocalChanges | null | undefined;
-    let snapshot: LocalSnapshot | null | undefined;
-    let fresh = false;
     try {
-      snapshot = this.read(this.snapshotQuery());
-      if (snapshot && !this.base?.whole) {
-        fresh = true;
-        this.base = baseOf(snapshot);
-        this.today = snapshot.today;
-        this.answered = true;
-        this.folded = undefined;
-        this.from ??= fromOf(this.base);
-      }
-      live = this.from && this.read(this.changesQuery(this.from));
-      next = this.next && this.read(this.changesQuery(this.next));
+      this.takeChanges();
     } catch (error) {
       console.error("[collection] following changes failed; reading it whole", error);
       this.legacy = true;
-      return;
     }
-    this.following = live !== undefined;
-    if (!this.base) return;
+  }
+
+  private takeChanges(): void {
+    const { base: baseBefore, today: todayBefore } = this;
+    const snapshot: LocalSnapshot | null | undefined = this.read(this.snapshotQuery());
+    let live: LocalChanges | null | undefined =
+      this.from && this.read(this.changesQuery(this.from));
+    const next: LocalChanges | null | undefined =
+      this.next && this.read(this.changesQuery(this.next));
     // The next subscription takes over only once it has its answer, so
     // nothing this tab has pending is off screen in between.
     if (next) {
@@ -167,27 +166,40 @@ export class CollectionStore {
       this.next = undefined;
       live = next;
     }
-    if (live && this.from) {
-      if (!live.behind) {
-        if (live.rows !== this.folded) {
-          const folded = fold(this.base, live);
-          // A snapshot read just now has these in it already. If one that
-          // isn't shares a millisecond with its last row, the rows are right
-          // and the changes can't say so: the snapshot stays open.
-          this.base = fresh ? { ...this.base, whole: folded.whole } : folded;
-        }
-        this.folded = live.rows;
-        const from = fromOf(this.base);
-        if (size(live) >= MOVE_UP_AT && from.since - this.from.since > OVERLAP_MS)
-          this.next ??= from;
-      } else if (fresh) {
-        this.next = fromOf(this.base);
-        if (sameFrom(this.next, this.from)) this.legacy = true;
-      } else if (!this.next && this.base.whole) {
-        this.base = { ...this.base, whole: false };
-      }
-      if (!sameRow(this.today, live.today)) this.today = live.today;
+    this.following = !!live && !live.behind;
+
+    if (snapshot && snapshot.thoughts !== this.taken) {
+      this.base = baseOf(snapshot);
+      this.today = snapshot.today;
       this.answered = true;
+      this.folded = undefined;
+      this.from ??= fromOf(this.base);
+    }
+    this.taken = snapshot?.thoughts;
+    if (!this.base) return;
+
+    if (live) {
+      if (live.behind) {
+        if (!snapshot && this.base.whole) this.base = { ...this.base, whole: false };
+      } else if (live.rows !== this.folded) {
+        const folded = fold(this.base, live);
+        // An open snapshot has these in it already. If one that isn't shares
+        // a millisecond with its last row, the rows are right and the changes
+        // can't say so: the snapshot stays open.
+        this.base = snapshot ? { ...this.base, whole: folded.whole } : folded;
+        this.folded = live.rows;
+      }
+      if (!snapshot && !sameRow(this.today, live.today)) this.today = live.today;
+      this.answered = true;
+    }
+    if (live && this.from) {
+      const from = fromOf(this.base);
+      const moved = Math.abs(from.since - this.from.since) > OVERLAP_MS;
+      // Changes that don't do are asked for from elsewhere once there is
+      // somewhere else to ask from. Until then the open snapshot is followed.
+      const failing = snapshot && (live.behind || !this.base.whole);
+      if (failing ? moved || from.epoch !== this.from.epoch : moved && size(live) >= MOVE_UP_AT)
+        this.next ??= from;
     }
 
     const changed = this.base !== baseBefore || this.today !== todayBefore;
@@ -201,6 +213,10 @@ export class CollectionStore {
       });
     }
     const local = (live ?? snapshot)?.local;
+    // Kept by the server, but in the snapshot still on its way: it stays up.
+    const missing =
+      !!live?.behind && !snapshot && captures(local) < captures(this.shownLocal);
+    if (missing) return;
     if (!local) this.view = this.settled;
     else if (changed || local !== this.shownLocal)
       this.view = collectionOf(this.base.rows, this.today, local);
@@ -225,8 +241,8 @@ export class CollectionStore {
     const wanted: Ask<Query>[] = [];
     if (this.legacy) wanted.push(this.wholeQuery());
     else {
-      // Kept open until `changes` answers: what this tab does meanwhile
-      // shows on it (localChanges.ts).
+      // Kept open until `changes` can take over: what this tab does
+      // meanwhile shows on it (localChanges.ts).
       const snapshot = this.snapshotQuery();
       if (!this.base?.whole || (!this.following && this.watched.has(keyOf(snapshot))))
         wanted.push(snapshot);
