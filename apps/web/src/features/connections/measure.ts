@@ -3,8 +3,9 @@
 // everything after it works from the shapes it returns.
 import type { Shape, Voice } from "./geometry";
 
-const PLAIN: Voice = { size: 13.5, weight: 400, leading: 18 };
-const TODAY: Voice = { ...PLAIN, weight: 500 };
+const VOICE: Voice = { size: 13.5, leading: 18 };
+export const PLAIN_WEIGHT = 400;
+export const TODAY_WEIGHT = 500;
 
 // A line of a name holds about 28 characters.
 const LABEL_EMS = 15.2;
@@ -22,13 +23,13 @@ function bodyFontFamily(): string {
 }
 
 // A line's rendered width in Geist, measured once the font has loaded.
-function textWidth(text: string, voice: Voice): number {
-  const key = `${voice.size}/${voice.weight}/${text}`;
+function textWidth(text: string, weight = PLAIN_WEIGHT): number {
+  const key = `${weight}/${text}`;
   const cached = widthCache.get(key);
   if (cached !== undefined) return cached;
   measureContext ??= document.createElement("canvas").getContext("2d");
-  if (!measureContext) return text.length * voice.size * 0.51;
-  const font = `${voice.weight} ${voice.size}px ${bodyFontFamily()}`;
+  if (!measureContext) return text.length * VOICE.size * 0.51;
+  const font = `${weight} ${VOICE.size}px ${bodyFontFamily()}`;
   if (font !== lastAppliedFont) {
     measureContext.font = font;
     lastAppliedFont = font;
@@ -44,9 +45,9 @@ const JOINING = new Set(
 
 // A thought's name: up to two lines broken at words; a longer thought ends
 // in an ellipsis after a whole word.
-function labelLines(text: string, voice: Voice): string[] {
-  const max = voice.size * LABEL_EMS;
-  const width = (line: string) => textWidth(line, voice);
+function labelLines(text: string): string[] {
+  const max = VOICE.size * LABEL_EMS;
+  const width = (line: string) => textWidth(line);
   const words = text.replace(/\s+/g, " ").trim().split(" ");
   const lines: string[] = [];
   let line = "";
@@ -104,19 +105,20 @@ function nodeRadius(connected: number): number {
   return connected >= 4 ? 5.5 : connected >= 2 ? 4 : 3;
 }
 
-export function shape(text: string, connected: number, returned: boolean): Shape {
-  const voice = returned ? TODAY : PLAIN;
-  const lines = labelLines(text, voice);
-  let w = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    const lw = textWidth(lines[i], voice);
-    if (lw > w) w = lw;
-  }
+// Every name gets room for the weight it takes on the day it comes back, so
+// which thought is back today changes how a name is drawn and never where
+// anything sits: a kept layout outlasts the day.
+export function shape(text: string, connected: number): Shape {
+  const lines = labelLines(text);
+  const w = Math.max(
+    ...lines.map((line) => textWidth(line)),
+    ...lines.map((line) => textWidth(line, TODAY_WEIGHT)),
+  );
   return {
     r: nodeRadius(connected),
     lines,
     w,
-    h: lines.length * voice.leading,
-    voice,
+    h: lines.length * VOICE.leading,
+    voice: VOICE,
   };
 }

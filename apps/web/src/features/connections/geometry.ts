@@ -7,12 +7,13 @@ export type Box = { x0: number; y0: number; x1: number; y1: number };
 export type Point = { x: number; y: number };
 export type ViewTransform = { x: number; y: number; scale: number };
 
-// How a name is set. Every name is set alike; only the thought back today
-// is named a little firmer, as the legend's first entry says.
-export type Voice = { size: number; weight: number; leading: number };
+// How a name is set. Every name is laid out alike; the thought back today is
+// drawn a little firmer (ConnectionsGraph), as the legend's first entry says.
+export type Voice = { size: number; leading: number };
 
 // A dot and its name, as they sit on screen. Names always read to the
-// right of their dot, so a glance down any column reads one way.
+// right of their dot, so a glance down any column reads one way. `w` has room
+// for the name in either weight (measure.ts).
 export type Shape = { r: number; lines: string[]; w: number; h: number; voice: Voice };
 
 // A thought as the layout moves it: its dot and name, and where it sits.
