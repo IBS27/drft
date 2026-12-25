@@ -6,7 +6,8 @@ import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { readSeenUser } from "../auth/seenUser";
 import { useSession } from "../auth/useSession";
 import { Check } from "../ui/Icons";
-import { captureDayLabel, clockTime, localDate, previewOf, refreshFormatters } from "./format";
+import { captureDayLabel, clockTime, previewOf, refreshFormatters } from "./format";
+import { showCaptured } from "./localChanges";
 import { drain, queue } from "./pendingCaptures";
 
 // Desktop autofocus invites typing; on touch the same attribute pops the
@@ -73,21 +74,11 @@ export const CaptureField = memo(function CaptureField() {
     (localStore, args) => {
       // The kept thought appears in the collection the instant the dot
       // does, not a round-trip later. Convex swaps in the real row.
-      const now = Date.now();
-      const date = localDate(now);
-      const current = localStore.getQuery(api.thoughts.collection, { date });
-      if (!current) return;
-      localStore.setQuery(api.thoughts.collection, { date }, {
-        ...current,
-        thoughts: [
-          {
-            _id: crypto.randomUUID() as Id<"thoughts">,
-            preview: previewOf(args.text),
-            createdAt: now,
-            heldAt: undefined,
-          },
-          ...current.thoughts,
-        ],
+      showCaptured(localStore, {
+        _id: crypto.randomUUID() as Id<"thoughts">,
+        preview: previewOf(args.text),
+        createdAt: Date.now(),
+        heldAt: undefined,
       });
     },
   );

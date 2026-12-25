@@ -12,7 +12,7 @@ import { FindSheet } from "../features/search/FindSheet";
 import { EnsureSettings } from "../features/settings/useEnsureSettings";
 import { orderRows } from "../features/thoughts/format";
 import { useRailAllowed } from "../features/thoughts/railPresence";
-import { useCollection } from "../features/thoughts/useCollection";
+import { forgetCollection, useCollection } from "../features/thoughts/useCollection";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
 import { useToday } from "../features/thoughts/useToday";
 import { ConnectionNote } from "../features/ui/ConnectionNote";
@@ -45,7 +45,7 @@ const FROM_HELD = { from: "held" as const };
 const FROM_HOME = {};
 
 // Keyboard navigation (Esc, j/k) for narrow desktop windows when the desktop
-// Rail is unmounted. Reuses the cached `thoughts:collection` query so j/k
+// Rail is unmounted. Shares the Rail's collection (useCollection) so j/k
 // steps through the exact same ordered list as the Rail.
 const NarrowKeyboard = memo(function NarrowKeyboard() {
   const navigate = useNavigate();
@@ -133,6 +133,7 @@ function Root() {
     if (signedOut) {
       if (readSeenUser() !== null) logAuthEvent("clerk-signed-out");
       clearRememberedSession();
+      forgetCollection();
     } else if (isAuthenticated) writeSeenUser(userId ?? null);
   }, [signedOut, isAuthenticated, userId]);
 

@@ -7,7 +7,7 @@ import { localDate, refreshFormatters } from "./format";
 // replaces four independent 30s/60s setInterval timers across the app.
 
 export type Today = {
-  /** Local YYYY-MM-DD (used for api.thoughts.collection). */
+  /** Local YYYY-MM-DD (what the collection is asked for by). */
   date: string;
   /** Epoch ms of local midnight (stable primitive for format.ts). */
   dayStart: number;
