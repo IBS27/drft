@@ -122,11 +122,17 @@ describe("account deletion", () => {
     expect(remaining.every((r) => r.userId === B)).toBe(true);
   });
 
-  it("purges real-sized embeddings inside Convex's transaction limits", async () => {
-    const t = convexTest({ schema, modules, transactionLimits: true });
+  it("purges real-sized embeddings well inside Convex's read limit", async () => {
+    // Convex allows 16 MiB. A tighter cap lets a small fixture catch a purge
+    // that stopped batching, or stopped counting either kind of embedding.
+    const t = convexTest({
+      schema,
+      modules,
+      transactionLimits: { bytesRead: 9 * 1024 * 1024 },
+    });
     const embedding = Array.from({ length: 1536 }, (_, i) => Math.cos(i));
     await t.run(async (ctx) => {
-      for (let i = 0; i < 400; i++) {
+      for (let i = 0; i < 200; i++) {
         const thoughtId = await ctx.db.insert("thoughts", {
           userId: A,
           text: `moved ${i}`,
@@ -137,7 +143,7 @@ describe("account deletion", () => {
       }
     });
     await t.run(async (ctx) => {
-      for (let i = 0; i < 400; i++)
+      for (let i = 0; i < 200; i++)
         await ctx.db.insert("thoughts", {
           userId: A,
           text: `inline ${i}`,
