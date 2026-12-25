@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process'
-import { readFile } from 'node:fs/promises'
+import { readFile, readdir, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
@@ -9,6 +9,16 @@ import { defineConfig, type Plugin, type ViteDevServer } from 'vite'
 
 const landingRoot = fileURLToPath(new URL('../landing', import.meta.url))
 const landingDist = path.join(landingRoot, 'dist')
+
+// What the dev server watches to rebuild the landing, and what else its build
+// reads: the shared tokens, and the dependencies.
+const LANDING_SOURCES = ['src', 'public', 'astro.config.mjs'].map((p) => path.join(landingRoot, p))
+const LANDING_INPUTS = [
+  ...LANDING_SOURCES,
+  path.join(landingRoot, 'package.json'),
+  fileURLToPath(new URL('./src/tokens.css', import.meta.url)),
+  fileURLToPath(new URL('../../bun.lock', import.meta.url)),
+]
 
 // Landing pages and assets served alongside the app in production: the
 // privacy page (a vercel.json rewrite) and the build assets build:deploy copies.
@@ -31,20 +41,43 @@ const MIME: Record<string, string> = {
   '.woff2': 'font/woff2',
 }
 
+// Whether every built page is newer than everything the build reads. Folders
+// count too: deleting a file only touches its folder.
+async function landingIsFresh(): Promise<boolean> {
+  const modified = async (file: string) => (await stat(file)).mtimeMs
+  try {
+    const pages = ['/index.html', ...Object.values(LANDING_PAGES)].map((page) => path.join(landingDist, page ?? ''))
+    const built = Math.min(...(await Promise.all(pages.map(modified))))
+    for (const input of LANDING_INPUTS) {
+      if ((await modified(input)) >= built) return false
+      if (!(await stat(input)).isDirectory()) continue
+      const inside = await readdir(input, { recursive: true })
+      const times = await Promise.all(inside.map((file) => modified(path.join(input, file))))
+      if (times.some((time) => time >= built)) return false
+    }
+    return true
+  } catch {
+    return false
+  }
+}
+
 // Dev mirror of the rewrites in vercel.json: signed-out "/" gets the Astro
 // landing page, "/privacy" its privacy page, "/_astro/*" and "/robots.txt"
 // its build assets, and "/?signin" bypasses the landing so its CTA reaches
 // the app's sign-in screen. The landing is served from apps/landing/dist —
-// built when this dev server starts, rebuilt (then page-reloaded) when
-// apps/landing sources change.
+// built when a landing page is first asked for, unless dist is already newer
+// than its sources, and rebuilt (then page-reloaded) when they change. Most
+// dev servers only ever show the signed-in app, and those never build it.
 // Astro's own dev-module URLs (/src/*, /@vite/*) would collide with this
 // server's, so the built output is what production-faithful dev serving
 // requires; for focused landing work with HMR, run `bun dev` in apps/landing.
 function landingSite(): Plugin {
-  let building: Promise<boolean> = Promise.resolve(false)
+  // Unset until a landing page is asked for.
+  let building: Promise<boolean> | undefined
 
-  const build = (server: ViteDevServer): Promise<boolean> => {
-    building = new Promise((resolve) => {
+  const runBuild = (server: ViteDevServer) =>
+    new Promise<boolean>((resolve) => {
+      server.config.logger.info('building landing site (apps/landing)…')
       const child = spawn('bun', ['run', 'build'], { cwd: landingRoot, stdio: 'ignore' })
       child.on('error', () => resolve(false))
       child.on('exit', (code) => {
@@ -52,25 +85,24 @@ function landingSite(): Plugin {
         resolve(code === 0)
       })
     })
-    return building
-  }
 
   return {
     name: 'drft:landing-site',
     apply: 'serve',
     configureServer(server) {
-      server.config.logger.info('building landing site (apps/landing)…')
-      void build(server)
+      const ready = () => (building ??= landingIsFresh().then((fresh) => fresh || runBuild(server)))
 
-      const watched = [path.join(landingRoot, 'src'), path.join(landingRoot, 'public'), path.join(landingRoot, 'astro.config.mjs')]
-      server.watcher.add(watched)
+      server.watcher.add(LANDING_SOURCES)
       let timer: ReturnType<typeof setTimeout> | undefined
       server.watcher.on('all', (_event, file) => {
-        if (!watched.some((w) => file === w || file.startsWith(w + path.sep))) return
+        if (!building || !LANDING_SOURCES.some((w) => file === w || file.startsWith(w + path.sep))) return
         clearTimeout(timer)
         timer = setTimeout(() => {
-          void build(server).then((ok) => {
-            if (!ok) return
+          // After the running build, never beside it: both write to dist.
+          const rebuilt = (building ?? Promise.resolve(false)).then(() => runBuild(server))
+          building = rebuilt
+          void rebuilt.then((ok) => {
+            if (!ok || building !== rebuilt) return
             server.config.logger.info('landing rebuilt — reloading')
             server.ws.send({ type: 'full-reload', path: '*' })
           })
@@ -90,7 +122,7 @@ function landingSite(): Plugin {
         const file = path.normalize(path.join(landingDist, page ?? decodeURIComponent(url.pathname)))
         if (!file.startsWith(landingDist + path.sep)) return next()
 
-        void building.then(async () => {
+        void ready().then(async () => {
           try {
             let body = await readFile(file)
             if (page) {
