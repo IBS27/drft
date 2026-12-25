@@ -26,10 +26,10 @@ import { Wordmark } from "../ui/Wordmark";
 import { ageLabel, clip, orderRows, type Group, GROUP_LABEL } from "./format";
 import { useCachedQuery } from "./useCachedQuery";
 import { useCollection } from "./useCollection";
+import { useThoughtLink, type ThoughtSearch } from "./useThoughtLink";
 import { useThoughtPrewarm } from "./useThoughtPrewarm";
 import { useToday } from "./useToday";
 
-type ThoughtSearch = { from?: "held" };
 const FROM_HELD: ThoughtSearch = { from: "held" };
 const FROM_HOME: ThoughtSearch = {};
 
@@ -468,17 +468,13 @@ const BackToday = memo(function BackToday({
   prewarm: (thoughtId: Id<"thoughts">) => void;
   search: ThoughtSearch;
 }) {
+  const link = useThoughtLink(id, prewarm, search);
   return (
-    <Link
-      to="/thought/$thoughtId"
-      params={{ thoughtId: id }}
-      search={search}
+    <a
+      {...link}
       data-hold-id={id}
       data-held-at={heldAt ?? ""}
       data-hold-notice=""
-      onPointerEnter={() => prewarm(id)}
-      onPointerDown={() => prewarm(id)}
-      onFocus={() => prewarm(id)}
       aria-current={active ? "page" : undefined}
       className={`relative mb-2 flex flex-col rounded-card px-3 py-2.5 ring-1 ring-(--back-edge) ring-inset transition-colors ${
         active ? ACTIVE_BAR : "bg-(--back-wash) hover:bg-tint"
@@ -490,10 +486,13 @@ const BackToday = memo(function BackToday({
         <span aria-hidden="true">Back today</span>
       </span>
       <span className="mt-1 line-clamp-2 text-[14.5px] leading-[1.45] text-ink">{preview}</span>
-    </Link>
+    </a>
   );
 });
 
+// A plain anchor, not the router's Link: with up to 500 rows, only the row
+// that was open and the row that now is may re-render when the thought
+// changes (see useThoughtLink; thoughtRows.test.tsx holds it to that).
 const RailRow = memo(function RailRow({
   id,
   preview,
@@ -514,14 +513,10 @@ const RailRow = memo(function RailRow({
   toggleHold?: ToggleHold;
 }) {
   const held = heldAt !== undefined;
+  const anchor = useThoughtLink(id, prewarm, search);
   const link = (
-    <Link
-      to="/thought/$thoughtId"
-      params={{ thoughtId: id }}
-      search={search}
-      onPointerEnter={() => prewarm(id)}
-      onPointerDown={() => prewarm(id)}
-      onFocus={() => prewarm(id)}
+    <a
+      {...anchor}
       aria-current={active ? "page" : undefined}
       className={`cv-row group/row relative flex items-baseline gap-4 rounded-card px-3 py-2 transition-colors ${
         active ? ACTIVE_BAR : "hover:bg-tint"
@@ -544,7 +539,7 @@ const RailRow = memo(function RailRow({
           {time}
         </span>
       )}
-    </Link>
+    </a>
   );
   if (!toggleHold) return link;
   return (
