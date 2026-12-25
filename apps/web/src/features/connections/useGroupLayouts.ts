@@ -1,10 +1,10 @@
 import { useAuth } from "@clerk/clerk-react";
 import { useEffect, useMemo, useState } from "react";
-import type { Group } from "./cluster";
-import type { LayoutLink } from "./geometry";
+import type { Group, GroupJob } from "./cluster";
+import { GROWS_ABOVE, type LayoutLink } from "./geometry";
 import { planGroups, type GraphThought, type GroupPlan } from "./groups";
 import { layOutGroup } from "./layoutPool";
-import { keepOnlyGroups, laidOut, readGroups, writeGroups } from "./layoutStore";
+import { keepOnlyGroups, laidOut, readAllGroups, readGroups, writeGroups } from "./layoutStore";
 
 // A map's groups, each laid out, with the thoughts and lines they were laid
 // out for. Packing them into the room is the page's (pack.ts).
@@ -15,10 +15,27 @@ export type GroupLayouts = {
   links: LayoutLink[];
 };
 
+// The layout that shares the most with what `job` holds, among `kept`.
+function nearest(job: GroupJob, kept: Group[]): Group | undefined {
+  const ids = new Set(job.ids);
+  let near: Group | undefined;
+  let fewest = job.ids.length;
+  for (const group of kept) {
+    let shared = 0;
+    for (const node of group.forms[0].nodes) if (ids.has(node.id)) shared += 1;
+    const apart = ids.size + group.size - 2 * shared;
+    if (apart < fewest) {
+      fewest = apart;
+      near = group;
+    }
+  }
+  return near;
+}
+
 // Lays out the groups of `plan` that aren't in hand: from the store where
-// they were kept, on the worker pool otherwise, largest first. Calls
-// `settled` once every group is in hand; the returned function calls the
-// rest off.
+// they were kept, on the worker pool otherwise, largest first, each starting
+// from the layout nearest to it. Calls `settled` once every group is in hand;
+// the returned function calls the rest off.
 function layOut(plan: GroupPlan, userId: string | null, settled: (groups: Group[]) => void): () => void {
   let live = true;
   const calledOff: (() => void)[] = [];
@@ -50,6 +67,10 @@ function layOut(plan: GroupPlan, userId: string | null, settled: (groups: Group[
     const kept = userId
       ? await readGroups(userId, missing.map((job) => job.key))
       : new Map<string, Group>();
+    // A group that changed is a new one by its key, so the layout it had is
+    // looked for among all there are: on the page, then in the store.
+    const grows = missing.some((job) => job.ids.length > GROWS_ABOVE && !kept.has(job.key));
+    const before = grows ? [...laidOut.values(), ...(userId ? await readAllGroups(userId) : [])] : [];
     if (!live) return;
     for (const job of missing) {
       const group = kept.get(job.key);
@@ -58,7 +79,7 @@ function layOut(plan: GroupPlan, userId: string | null, settled: (groups: Group[
         continue;
       }
       calledOff.push(
-        layOutGroup(job, (laid) => {
+        layOutGroup({ ...job, near: nearest(job, before) }, (laid) => {
           laidOut.set(job.key, laid);
           newlyComputed.push({ key: job.key, group: laid });
           settle();

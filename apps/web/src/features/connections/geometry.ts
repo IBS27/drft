@@ -26,6 +26,10 @@ export type LayoutLink = SimulationLinkDatum<LayoutNode> & {
 
 export type Pair = [LayoutNode, LayoutNode];
 
+// A group larger than this takes long enough to lay out whole that a change
+// is fitted into the layout it already has (cluster.ts).
+export const GROWS_ABOVE = 100;
+
 export const MIN_SCALE = 0.36;
 export const MAX_SCALE = 3.2;
 
