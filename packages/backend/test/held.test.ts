@@ -47,4 +47,37 @@ describe("held", () => {
     expect(linksOf(b)).toEqual([{ otherId: a, score: 0.8 }]);
     expect(linksOf(c)).toEqual([{ otherId: a, score: 0.9 }]);
   });
+
+  it("gives each of many held thoughts its own notes and links, equal scores oldest first", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await t.run(async (ctx) => {
+      const ids: Id<"thoughts">[] = [];
+      for (let i = 0; i < 10; i++) {
+        const thoughtId = await ctx.db.insert("thoughts", {
+          userId: A,
+          text: `thought ${i}`,
+          createdAt: 1_000 + i,
+          status: "open",
+          // The last one is not held.
+          ...(i < 9 ? { heldAt: 2_000 + i } : {}),
+        });
+        await ctx.db.insert("notes", { thoughtId, userId: A, text: `note ${i}`, updatedAt: 1 });
+        ids.push(thoughtId);
+      }
+      for (const from of [1, 9, 8, 4])
+        await ctx.db.insert("connections", {
+          fromId: ids[from],
+          toId: ids[0],
+          score: 0.8,
+          userId: A,
+        });
+      return ids;
+    });
+
+    const cards = await t.withIdentity({ subject: A }).query(api.thoughts.held, {});
+    expect(cards.map((card) => card.notes)).toEqual(
+      [8, 7, 6, 5, 4, 3, 2, 1, 0].map((i) => `note ${i}`),
+    );
+    expect(cards[8].links.map((link) => link.otherId)).toEqual([ids[1], ids[8], ids[4]]);
+  });
 });

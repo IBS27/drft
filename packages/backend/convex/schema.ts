@@ -95,7 +95,7 @@ export default defineSchema({
   })
     .index("by_from_and_dismissedAt", ["fromId", "dismissedAt"])
     .index("by_to_and_dismissedAt", ["toId", "dismissedAt"])
-    // All live edges for one user in a single scan (connections map & held board).
+    // All live edges for one user in a single scan (connections map).
     .index("by_user_dismissedAt", ["userId", "dismissedAt"])
     // "Are these two already linked?" as a point lookup, however many
     // links either thought has.
@@ -135,7 +135,8 @@ export default defineSchema({
   // edited in place. Its own table so the constant autosave never rewrites
   // the thought document (which carries the embedding) and never wakes the
   // collection/rail subscriptions. Ownership is the thought's; `userId` is
-  // copied so `thoughts:held` can read all of a user's notes in a single scan.
+  // copied for `by_user`, which no query reads now that `thoughts:held`
+  // looks notes up by thought.
   notes: defineTable({
     thoughtId: v.id("thoughts"),
     userId: v.optional(v.string()),
