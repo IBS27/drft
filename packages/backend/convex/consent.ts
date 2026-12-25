@@ -17,6 +17,8 @@ import { hasEmbedding } from "./embeddings";
 // later catches them up.
 
 const CATCH_UP_PAGE_SIZE = 100;
+// How often the next page looks whether the one before it has finished.
+const CATCH_UP_WAIT_MS = 500;
 
 export async function allowsAiConnections(
   ctx: QueryCtx,
@@ -84,11 +86,31 @@ export const allowed = internalQuery({
 // Enriches what was captured while permission was missing, a page at a
 // time — one enrichment action per page, not per thought. Re-checks
 // permission on every page so turning it off mid-way stops the walk.
+//
+// `after` is the previous page's enrichment. Pages take turns: two enriched
+// side by side can't find each other's thoughts until those are written, and
+// would leave them unlinked. A page that failed holds nothing up.
 export const catchUp = internalMutation({
-  args: { userId: v.string(), cursor: v.union(v.string(), v.null()) },
+  args: {
+    userId: v.string(),
+    cursor: v.union(v.string(), v.null()),
+    after: v.optional(v.id("_scheduled_functions")),
+  },
   returns: v.null(),
-  handler: async (ctx, { userId, cursor }) => {
+  handler: async (ctx, { userId, cursor, after }) => {
     if (!(await allowsAiConnections(ctx, userId))) return null;
+    const previous = after ? await ctx.db.system.get(after) : null;
+    if (
+      previous?.state.kind === "pending" ||
+      previous?.state.kind === "inProgress"
+    ) {
+      await ctx.scheduler.runAfter(CATCH_UP_WAIT_MS, internal.consent.catchUp, {
+        userId,
+        cursor,
+        after,
+      });
+      return null;
+    }
     const result = await ctx.db
       .query("thoughts")
       .withIndex("by_user", (q) => q.eq("userId", userId))
@@ -100,15 +122,17 @@ export const catchUp = internalMutation({
     for (let i = 0; i < result.page.length; i++) {
       if (!embedded[i]) thoughtIds.push(result.page[i]._id);
     }
-    if (thoughtIds.length > 0) {
-      await ctx.scheduler.runAfter(0, internal.enrichment.enrichMany, {
-        thoughtIds,
-      });
-    }
+    const enriching =
+      thoughtIds.length > 0
+        ? await ctx.scheduler.runAfter(0, internal.enrichment.enrichMany, {
+            thoughtIds,
+          })
+        : undefined;
     if (!result.isDone) {
       await ctx.scheduler.runAfter(0, internal.consent.catchUp, {
         userId,
         cursor: result.continueCursor,
+        after: enriching,
       });
     }
     return null;
