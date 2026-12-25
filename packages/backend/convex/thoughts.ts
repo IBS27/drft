@@ -161,7 +161,6 @@ export const capture = mutation({
       text: trimmed,
       createdAt,
       status: "open",
-      changedAt: now,
       ...(clientId !== undefined ? { clientId } : {}),
     });
     // A thought that waited on the device may already be old enough to
@@ -232,7 +231,7 @@ export const snapshot = query({
   returns: v.union(
     v.null(),
     v.object({
-      // The newest `changedAt` there is, and the epoch it belongs to.
+      // When the newest change was, and the epoch it belongs to.
       at: v.number(),
       epoch: v.number(),
       thoughts: v.array(collectionRowValidator),
@@ -244,11 +243,16 @@ export const snapshot = query({
   handler: async (ctx, { owner, date }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (identity?.subject !== owner) return null;
-    const [epoch, newest, open, today] = await Promise.all([
+    const [epoch, changed, added, open, today] = await Promise.all([
       feedEpoch(ctx, owner),
       ctx.db
         .query("thoughts")
         .withIndex("by_user_changedAt", (q) => q.eq("userId", owner))
+        .order("desc")
+        .first(),
+      ctx.db
+        .query("thoughts")
+        .withIndex("by_user_creationTime", (q) => q.eq("userId", owner))
         .order("desc")
         .first(),
       ctx.db
@@ -261,7 +265,7 @@ export const snapshot = query({
       returnedOn(ctx, owner, date),
     ]);
     return {
-      at: newest?.changedAt ?? 0,
+      at: Math.max(changed?.changedAt ?? 0, added?._creationTime ?? 0),
       epoch,
       thoughts: open.map(collectionRow),
       more: open.length === COLLECTION_LIMIT,
@@ -270,7 +274,7 @@ export const snapshot = query({
   },
 });
 
-// Every collection row that changed after `since`: the ones still open as
+// Every collection row added or changed after `since`: the ones still open as
 // they are now, and the ids of those that aren't. `behind` means the
 // difference can't be told and only a new snapshot will do. `today` is the
 // day's returned thought, always whole: it may be older than any row the
@@ -295,7 +299,7 @@ export const changes = query({
   handler: async (ctx, { owner, epoch, since, date }) => {
     const identity = await ctx.auth.getUserIdentity();
     if (identity?.subject !== owner) return null;
-    const [current, changed, today] = await Promise.all([
+    const [current, changed, added, today] = await Promise.all([
       feedEpoch(ctx, owner),
       ctx.db
         .query("thoughts")
@@ -303,19 +307,31 @@ export const changes = query({
           q.eq("userId", owner).gt("changedAt", since),
         )
         .take(CHANGES_LIMIT + 1),
+      ctx.db
+        .query("thoughts")
+        .withIndex("by_user_creationTime", (q) =>
+          q.eq("userId", owner).gt("_creationTime", since),
+        )
+        .take(CHANGES_LIMIT + 1),
       returnedOn(ctx, owner, date),
     ]);
-    const at = changed[changed.length - 1]?.changedAt ?? 0;
+    const at = Math.max(
+      changed[changed.length - 1]?.changedAt ?? 0,
+      added[added.length - 1]?._creationTime ?? 0,
+    );
+    const thoughts = [
+      ...new Map([...changed, ...added].map((t) => [t._id, t])).values(),
+    ];
     // `since` lies before a change the tab has seen. If nothing follows it,
     // it never came from here.
-    const unknown = since > 0 && changed.length === 0;
-    if (epoch !== current || unknown || changed.length > CHANGES_LIMIT)
+    const unknown = since > 0 && thoughts.length === 0;
+    if (epoch !== current || unknown || thoughts.length > CHANGES_LIMIT)
       return { at, behind: true, rows: [], gone: [], today };
     return {
       at,
       behind: false,
-      rows: changed.filter((t) => t.status === "open").map(collectionRow),
-      gone: changed.filter((t) => t.status !== "open").map((t) => t._id),
+      rows: thoughts.filter((t) => t.status === "open").map(collectionRow),
+      gone: thoughts.filter((t) => t.status !== "open").map((t) => t._id),
       today,
     };
   },

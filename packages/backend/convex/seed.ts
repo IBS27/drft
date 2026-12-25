@@ -63,7 +63,6 @@ export const run = internalMutation({
         text,
         createdAt: Date.now() - daysAgo * DAY - 3_600_000,
         status: "open",
-        changedAt: Date.now(),
       });
       // Real enrichment, same as a capture (needs OPENAI_API_KEY set, and
       // connections allowed for this user — enrich no-ops otherwise).

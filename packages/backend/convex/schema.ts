@@ -27,7 +27,7 @@ export default defineSchema({
     // of scanning the collection. Absent = never returned.
     lastReturnedAt: v.optional(v.number()),
     // When this thought's collection row last changed (collectionFeed.ts).
-    // Absent = not since before anyone followed the changes.
+    // Absent = not since it was captured, or since before this was kept.
     changedAt: v.optional(v.number()),
     // Legacy home of the embedding; new ones are written to
     // `thoughtEmbeddings` only. Remove this field and the `by_embedding`
@@ -55,8 +55,10 @@ export default defineSchema({
     // The Held page reads newest-held first; thoughts never held sort
     // below every timestamp, so a range over heldAt skips them in-index.
     .index("by_user_heldAt", ["userId", "heldAt"])
-    // What changed since a tab last heard, oldest change first.
+    // What changed since a tab last heard, and (by _creationTime, which
+    // ends every index) what was added.
     .index("by_user_changedAt", ["userId", "changedAt"])
+    .index("by_user_creationTime", ["userId"])
     .vectorIndex("by_embedding", {
       vectorField: "embedding",
       dimensions: 1536,
