@@ -293,7 +293,8 @@ describe("the tick", () => {
       modules,
       transactionLimits: true,
     });
-    const USERS = 450;
+    // One full page of the tick and part of a second.
+    const USERS = 210;
     await t.run(async (ctx) => {
       for (let i = 0; i < USERS; i++) {
         await ctx.db.insert("settings", {

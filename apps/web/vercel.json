@@ -1,5 +1,6 @@
 {
   "buildCommand": "bun run build:deploy",
+  "ignoreCommand": "bash scripts/vercel-ignore-build.sh",
   "headers": [
     {
       "source": "/(assets|_astro)/(.*)",

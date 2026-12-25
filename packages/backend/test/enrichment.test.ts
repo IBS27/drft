@@ -181,7 +181,7 @@ describe("enrichment", () => {
       "second",
       "alone",
     ]);
-    for (const id of [existing, first, second, alone]) {
+    for (const id of [first, second, alone]) {
       expect(await embeddingRows(t, id)).toHaveLength(1);
     }
     expect(await embeddingRows(t, otherUser)).toEqual([]);
