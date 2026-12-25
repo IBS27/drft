@@ -1,5 +1,6 @@
 {
   "compilerOptions": {
+    "incremental": true,
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.app.tsbuildinfo",
     "target": "es2023",
     "lib": ["ES2023", "DOM"],
@@ -23,5 +24,8 @@
     "erasableSyntaxOnly": true,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src"]
+  // The backend's sources are listed, not only imported: `tsc -b` skips the
+  // check when no listed file has changed, so one it only reached through an
+  // import could change and still pass.
+  "include": ["src", "../../packages/backend/convex"]
 }
