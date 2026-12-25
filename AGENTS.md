@@ -24,7 +24,7 @@ Whenever the iOS Simulator is needed, use the iPhone 17 Pro Max simulator. Never
 Xcode and the simulators live on the MacBook, T3 device host `macbook` (`ssh macbook` works without a password). Agents running on the Mac itself build in their own checkout and skip the sync. From Linux, build over ssh and drive the simulator only through T3's device tools. `apps/ios` is self-contained, so each checkout syncs just that folder to its own directory on the Mac — never build in the Mac's `~/Developer/drft` or `~/.t3/worktrees`, which are other checkouts.
 
 1. `device_open` the iPhone 17 Pro Max on host `macbook` (this boots it; install fails on a shut-down simulator). It returns the `agent-device` command to use for every UI action.
-2. Sync, build and install (works from anywhere in the checkout):
+2. Sync, build and install (works from anywhere in the checkout): `scripts/ios-remote.sh`. It runs exactly this, over one reused ssh connection, with `caffeinate` holding the Mac awake for the length of the build:
    ```sh
    R=$(git rev-parse --show-toplevel); W=$(basename "$R")
    rsync -az --delete --exclude .build --exclude xcuserdata "$R/apps/ios/" "macbook:.cache/drft-remote/$W/apps/ios/"
@@ -32,7 +32,9 @@ Xcode and the simulators live on the MacBook, T3 device host `macbook` (`ssh mac
    ```
 3. `<agent-device> open com.srinivasib.drft --relaunch`.
 
-Simulator builds sign "to run locally", so signing stays on and needs no keychain unlock over ssh. Keep `-configuration Debug`: the scheme launches Release (Xcode runs on a device use production), so without it `xcodebuild` builds against production Clerk and Convex. Debug builds talk to the dev Convex deployment. All checkouts share this one simulator, so the last install wins — relaunch right before checking, and don't run two iOS checks in parallel. Each checkout's build cache on the Mac is ~2 GB; remove `~/.cache/drft-remote/<worktree>` on the Mac when the worktree is gone.
+Simulator builds sign "to run locally", so signing stays on and needs no keychain unlock over ssh. Keep `-configuration Debug`: the scheme launches Release (Xcode runs on a device use production), so without it `xcodebuild` builds against production Clerk and Convex. Debug builds talk to the dev Convex deployment. All checkouts share this one simulator, so the last install wins — relaunch right before checking, and don't run two iOS checks in parallel. Each checkout's build cache on the Mac is ~2 GB; `scripts/ios-remote.sh prune` lists the caches whose worktree is gone (`prune --yes` removes them).
+
+The Mac sleeps and drops off the tailnet. `scripts/ios-remote.sh check` probes once (8 s) and exits 3 when it is unreachable; the build does the same before syncing. Nothing on the Linux side can wake it, so never wait for it in a `sleep` loop — a waiting agent holds its memory on the shared host for nothing. Say the Mac is unreachable, finish what does not need it, and leave the iOS check for when it is back.
 
 Convex deploys the entire backend snapshot. Never run `convex dev` from parallel worktrees against the same deployment; use one designated backend worktree, or give the worktree its own deployment: from `packages/backend`, `bunx convex deployment create dev/<name> --type dev --select`, set its env vars (including `CLERK_JWT_ISSUER_DOMAIN`), then point that worktree's clients at it — `VITE_CONVEX_URL` in `apps/web/.env.local`, and `ConvexService.deploymentUrl` for iOS Debug builds.
 
