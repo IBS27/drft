@@ -1,7 +1,17 @@
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useConvex, useConvexAuth, useQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
-import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { useHold, type ToggleHold } from "../held/useHold";
 import { FindResults } from "../search/FindResults";
@@ -24,12 +34,13 @@ import { Kbd } from "../ui/Kbd";
 import { Skeleton } from "../ui/Skeleton";
 import { Wordmark } from "../ui/Wordmark";
 import { ageLabel, clip, orderRows, type Group, GROUP_LABEL } from "./format";
+import type { ThoughtSearch } from "./openThought";
+import { ThoughtLink } from "./ThoughtLink";
 import { useCachedQuery } from "./useCachedQuery";
 import { useCollection } from "./useCollection";
 import { useThoughtPrewarm } from "./useThoughtPrewarm";
 import { useToday } from "./useToday";
 
-type ThoughtSearch = { from?: "held" };
 const FROM_HELD: ThoughtSearch = { from: "held" };
 const FROM_HOME: ThoughtSearch = {};
 
@@ -38,6 +49,17 @@ type RailThought = {
   preview: string;
   createdAt: number;
   heldAt?: number;
+};
+
+type RestingThought = {
+  _id: Id<"thoughts">;
+  preview: string;
+  restedAt?: number;
+};
+
+type OrderedRows = {
+  pinned: RailThought | null;
+  groups: { group: Group; rows: RailThought[] }[];
 };
 
 // Desktop edge rail (mounted ONLY at >= 64rem so mobile browsers never run
@@ -158,9 +180,9 @@ export const Rail = memo(function Rail() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const ordered = useMemo(() => {
+  const ordered = useMemo((): OrderedRows => {
     if (!data) return { pinned: null, groups: [] };
-    return orderRows<RailThought>(data.thoughts, data.resurfacedId, now);
+    return orderRows(data.thoughts, data.resurfacedId, now);
   }, [data, now]);
 
   const flat = useMemo(
@@ -321,7 +343,7 @@ export const Rail = memo(function Rail() {
           aria-busy={loading}
           className="h-full overflow-y-auto px-3 pt-4 pb-10 [scrollbar-width:none]"
         >
-          {finding ? (
+          {finding && (
             <FindResults
               query={query}
               hits={hits}
@@ -332,75 +354,29 @@ export const Rail = memo(function Rail() {
               prewarm={prepareNavigation}
               listboxId={listboxId}
             />
-          ) : loading ? (
-            <RailSkeleton />
-          ) : (
-            <>
-              {ordered.pinned && !onHome && (
-                <BackToday
-                  id={ordered.pinned._id}
-                  preview={ordered.pinned.preview}
-                  heldAt={ordered.pinned.heldAt}
-                  active={ordered.pinned._id === activeId}
-                  prewarm={prepareNavigation}
-                  search={search}
-                />
-              )}
-              {ordered.groups.map(({ group, rows }, gi) => (
-                <div key={group}>
-                  <GroupHeader group={group} first={gi === 0 && !(ordered.pinned && !onHome)} />
-                  {rows.map((t) => (
-                    <RailRow
-                      key={t._id}
-                      id={t._id}
-                      preview={t.preview}
-                      time={ageLabel(t.createdAt, now)}
-                      active={t._id === activeId}
-                      prewarm={prepareNavigation}
-                      search={search}
-                      heldAt={t.heldAt}
-                      toggleHold={toggleHold}
-                    />
-                  ))}
-                </div>
-              ))}
-              {showRestingToggle && (
-                <div>
-                  <button
-                    type="button"
-                    aria-expanded={restingOpen}
-                    aria-controls="rail-resting-thoughts"
-                    onPointerEnter={() => prewarmList("resting")}
-                    onFocus={() => prewarmList("resting")}
-                    onClick={() => setRestingOpen((open) => !open)}
-                    className="mt-3 flex w-full items-center justify-between rounded-card px-3 py-2 text-left text-[13px] font-medium text-pt transition-colors hover:bg-tint hover:text-ink"
-                  >
-                    <span>Resting thoughts</span>
-                    <CaretDown
-                      aria-hidden="true"
-                      className={`text-[14px] transition-transform motion-reduce:transition-none ${restingOpen ? "rotate-180" : ""}`}
-                    />
-                  </button>
-
-                  {restingOpen && resting && (
-                    <div id="rail-resting-thoughts">
-                      {resting.map((thought) => (
-                        <RailRow
-                          key={thought._id}
-                          id={thought._id}
-                          preview={thought.preview}
-                          time={thought.restedAt ? ageLabel(thought.restedAt, now) : ""}
-                          active={thought._id === activeId}
-                          prewarm={prepareNavigation}
-                          search={search}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </>
           )}
+          {/* Finding hides the rows instead of unmounting them: building 500
+              of them again is what made closing find slow. */}
+          <div hidden={finding}>
+            {loading ? (
+              <RailSkeleton />
+            ) : (
+              <RailList
+                ordered={ordered}
+                now={now}
+                onHome={onHome}
+                activeId={activeId}
+                search={search}
+                prewarm={prepareNavigation}
+                toggleHold={toggleHold}
+                showRestingToggle={showRestingToggle}
+                restingOpen={restingOpen}
+                setRestingOpen={setRestingOpen}
+                resting={resting}
+                prewarmList={prewarmList}
+              />
+            )}
+          </div>
         </div>
         {/* Static bottom fade overlay avoids expensive per-frame scroll mask compositing. */}
         <div
@@ -413,6 +389,103 @@ export const Rail = memo(function Rail() {
 });
 
 export default Rail;
+
+// Memoized apart from the rail so typing in find never touches the rows.
+const RailList = memo(function RailList({
+  ordered,
+  now,
+  onHome,
+  activeId,
+  search,
+  prewarm,
+  toggleHold,
+  showRestingToggle,
+  restingOpen,
+  setRestingOpen,
+  resting,
+  prewarmList,
+}: {
+  ordered: OrderedRows;
+  now: number;
+  onHome: boolean;
+  activeId: Id<"thoughts"> | null;
+  search: ThoughtSearch;
+  prewarm: (thoughtId: Id<"thoughts">) => void;
+  toggleHold: ToggleHold;
+  showRestingToggle: boolean;
+  restingOpen: boolean;
+  setRestingOpen: Dispatch<SetStateAction<boolean>>;
+  resting: RestingThought[] | undefined;
+  prewarmList: (which: "held" | "resting") => void;
+}) {
+  return (
+    <>
+      {ordered.pinned && !onHome && (
+        <BackToday
+          id={ordered.pinned._id}
+          preview={ordered.pinned.preview}
+          heldAt={ordered.pinned.heldAt}
+          active={ordered.pinned._id === activeId}
+          prewarm={prewarm}
+          search={search}
+        />
+      )}
+      {ordered.groups.map(({ group, rows }, gi) => (
+        <div key={group}>
+          <GroupHeader group={group} first={gi === 0 && !(ordered.pinned && !onHome)} />
+          {rows.map((t) => (
+            <RailRow
+              key={t._id}
+              id={t._id}
+              preview={t.preview}
+              time={ageLabel(t.createdAt, now)}
+              active={t._id === activeId}
+              prewarm={prewarm}
+              search={search}
+              heldAt={t.heldAt}
+              toggleHold={toggleHold}
+            />
+          ))}
+        </div>
+      ))}
+      {showRestingToggle && (
+        <div>
+          <button
+            type="button"
+            aria-expanded={restingOpen}
+            aria-controls="rail-resting-thoughts"
+            onPointerEnter={() => prewarmList("resting")}
+            onFocus={() => prewarmList("resting")}
+            onClick={() => setRestingOpen((open) => !open)}
+            className="mt-3 flex w-full items-center justify-between rounded-card px-3 py-2 text-left text-[13px] font-medium text-pt transition-colors hover:bg-tint hover:text-ink"
+          >
+            <span>Resting thoughts</span>
+            <CaretDown
+              aria-hidden="true"
+              className={`text-[14px] transition-transform motion-reduce:transition-none ${restingOpen ? "rotate-180" : ""}`}
+            />
+          </button>
+
+          {restingOpen && resting && (
+            <div id="rail-resting-thoughts">
+              {resting.map((thought) => (
+                <RailRow
+                  key={thought._id}
+                  id={thought._id}
+                  preview={thought.preview}
+                  time={thought.restedAt ? ageLabel(thought.restedAt, now) : ""}
+                  active={thought._id === activeId}
+                  prewarm={prewarm}
+                  search={search}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+});
 
 function GroupHeader({ group, first }: { group: Group; first: boolean }) {
   return (
@@ -515,9 +588,8 @@ const RailRow = memo(function RailRow({
 }) {
   const held = heldAt !== undefined;
   const link = (
-    <Link
-      to="/thought/$thoughtId"
-      params={{ thoughtId: id }}
+    <ThoughtLink
+      thoughtId={id}
       search={search}
       onPointerEnter={() => prewarm(id)}
       onPointerDown={() => prewarm(id)}
@@ -544,7 +616,7 @@ const RailRow = memo(function RailRow({
           {time}
         </span>
       )}
-    </Link>
+    </ThoughtLink>
   );
   if (!toggleHold) return link;
   return (
