@@ -7,11 +7,13 @@ import {
   crossesRaw,
   EDGE_CLEAR,
   extent,
+  GROWS_ABOVE,
   hash,
   LABEL_GAP,
   nodeBox,
   ownName,
   pickBowRaw,
+  pos,
   type Box,
   type LayoutLink,
   type LayoutNode,
@@ -48,6 +50,10 @@ for (let k = 0; k < RING_ANGLES; k += 1) {
   RING_COS[k] = Math.cos(angle);
   RING_SIN[k] = Math.sin(angle);
 }
+// How far a new dot looks around for its place among settled ones, in pixels.
+const SEEK_RINGS = 30;
+const SEEK_STEP = 30;
+const SEEK_ANGLES = 36;
 const NEIGHBOUR_DOWN = [-1.2, -0.7, 0.7, 1.2];
 const NEIGHBOUR_ACROSS = [-1, -0.4, 0, 0.4, 1];
 
@@ -403,8 +409,16 @@ const INV_BUNDLE = 1 / BUNDLE;
 
 // How a refinement runs: the line length it aims for, its seed, the room it
 // keeps to and what each pixel outside costs, and how freely it moves (1 to
-// reshape a group, less to tidy a finished map in place).
-type Refinement = { ideal: number; seed: number; room: Box; hold: number; heat: number };
+// reshape a group, less to tidy a finished map in place). With `only`, every
+// other dot stays exactly where it is.
+type Refinement = {
+  ideal: number;
+  seed: number;
+  room: Box;
+  hold: number;
+  heat: number;
+  only?: ReadonlySet<string>;
+};
 
 // The last word on a layout, at the size it's drawn: no line may run under
 // a name (its own end's, which its bend can't clear, or a stranger's) or
@@ -413,7 +427,7 @@ type Refinement = { ideal: number; seed: number; room: Box; hold: number; heat: 
 // (pre-pruning crowded/out-of-bounds spots before updating incident edges)
 // + flaw-focused greedy ring & neighbour search with unit-vector bundling
 // (zero atan2, zero hypot).
-export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, hold, heat }: Refinement): number {
+export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, hold, heat, only }: Refinement): number {
   const count = nodes.length;
   if (count < 2) return 0;
   const edgeCount = pairs.length;
@@ -881,8 +895,10 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
   };
 
   const flawedFlag = new Uint8Array(count);
+  // The flawed dots that may move.
   const flawedList = new Int32Array(count);
   let flawedCount = 0;
+  // How many dots are flawed, whether or not they may move.
   const findFlawed = (): number => {
     flawedFlag.fill(0);
     for (let e = 0; e < edgeCount; e += 1) {
@@ -926,17 +942,17 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
       }
     }
     flawedCount = 0;
+    let flawed = 0;
     for (let i = 0; i < count; i += 1) {
-      if (flawedFlag[i]) flawedList[flawedCount++] = i;
+      if (!flawedFlag[i]) continue;
+      flawed += 1;
+      if (!only || only.has(nodes[i].id)) flawedList[flawedCount++] = i;
     }
-    return flawedCount;
+    return flawed;
   };
 
-  let bestCost = 0;
-  for (let i = 0; i < count; i += 1) bestCost += local(i);
   bestXs.set(xs);
   bestYs.set(ys);
-  let current = bestCost;
   const initialFlaws = findFlawed();
 
   // Exact branch-and-bound Metropolis SA:
@@ -945,13 +961,16 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
   // room/crowding/stranger-edge checks exits immediately without ever calling
   // `updateEdge` or crossing scans! Focus 75% of steps on flawed nodes.
   const steps =
-    initialFlaws === 0 && heat < 1
+    only || (initialFlaws === 0 && heat < 1)
       ? 0
       : initialFlaws === 0
         ? Math.min(48, 4 * count)
         : heat < 1
           ? Math.min(120, Math.max(40, 2 * count))
           : Math.min(480, Math.max(80, 14 * count));
+  let bestCost = 0;
+  for (let i = 0; steps > 0 && i < count; i += 1) bestCost += local(i);
+  let current = bestCost;
   let temperature = 260 * heat;
   const cooling = steps > 0 ? Math.pow(0.5 / temperature, 1 / steps) : 1;
   const invSteps = steps > 0 ? 1 / steps : 1;
@@ -1017,14 +1036,43 @@ export function refine(nodes: LayoutNode[], pairs: Pair[], { ideal, seed, room, 
   }
   for (let e = 0; e < edgeCount; e += 1) updateEdge(e);
 
+  // New dots among settled ones: each looks at every spot in reach, nearest
+  // first, and takes the one that costs least.
+  for (let i = 0; only && i < count; i += 1) {
+    if (!only.has(nodes[i].id)) continue;
+    const ox = xs[i];
+    const oy = ys[i];
+    let spotBestCost = local(i);
+    let spotBestX = ox;
+    let spotBestY = oy;
+    for (let ring = 1; ring <= SEEK_RINGS; ring += 1) {
+      for (let k = 0; k < SEEK_ANGLES; k += 1) {
+        // Every other ring is turned half a step.
+        const angle = ((k + (ring % 2) / 2) / SEEK_ANGLES) * Math.PI * 2;
+        const sx = ox + Math.cos(angle) * ring * SEEK_STEP;
+        const sy = oy + Math.sin(angle) * ring * SEEK_STEP;
+        const pre = preEdgeCost(i, sx, sy, spotBestCost);
+        if (pre >= spotBestCost) continue;
+        place(i, sx, sy);
+        const cost = postEdgeCost(i, pre, spotBestCost);
+        if (cost < spotBestCost) {
+          spotBestCost = cost;
+          spotBestX = sx;
+          spotBestY = sy;
+        }
+      }
+    }
+    place(i, spotBestX, spotBestY);
+  }
+
   // Flaw-resolving ring & neighbour spot search with pre-edge branch-and-bound.
   // Saves incident edges ONCE per dot (preEdgeCost never reads node `i` or its
   // incident edges) and stops as soon as a round clears no additional flaws.
   const maxRounds = heat < 1 ? 1 : 4;
   const ringStep = heat < 1 ? 2 : 1;
   for (let round = 0; round < maxRounds; round += 1) {
-    const flawsBefore = findFlawed();
-    if (flawsBefore === 0) break;
+    findFlawed();
+    if (flawedCount === 0) break;
     let clearedHardFlaw = false;
     for (let fIdx = 0; fIdx < flawedCount; fIdx += 1) {
       const i = flawedList[fIdx];
@@ -1461,29 +1509,116 @@ function layoutCluster(ids: string[], links: LayoutLink[], shapes: Shape[], aspe
     if (!best || score < best.score) best = { nodes, score, flaws };
     if (flaws === 0) break;
   }
-  const nodes = best?.nodes ?? [];
+  return cornered(best?.nodes ?? [], best?.flaws ?? 0);
+}
+
+// A finished layout, moved to its own top-left corner.
+function cornered(nodes: LayoutNode[], flaws: number): Cluster {
   const box = extent(nodes);
   for (let i = 0; i < nodes.length; i += 1) {
     nodes[i].x = (nodes[i].x ?? 0) - box.x0;
     nodes[i].y = (nodes[i].y ?? 0) - box.y0;
   }
-  return { nodes, w: box.x1 - box.x0, h: box.y1 - box.y0, flaws: best?.flaws ?? 0 };
+  return { nodes, w: box.x1 - box.x0, h: box.y1 - box.y0, flaws };
 }
 
 // A group of thoughts that echo one another, in each shape it was laid out
-// in; packing picks the one that suits its place.
-export type Group = { size: number; forms: Cluster[] };
+// in; packing picks the one that suits its place. Since the group was last laid
+// out whole, `links` are all the lines it has had and `changes` how many
+// thoughts have come, gone or had their name change size. A layout kept from
+// before growGroup has neither.
+export type Group = { size: number; forms: Cluster[]; links?: string[]; changes?: number };
 
 // Everything a group's layout depends on. `key` names exactly that, so a
-// layout can be kept under it and found again.
-export type GroupJob = { key: string; ids: string[]; links: LayoutLink[]; shapes: Shape[] };
+// layout can be kept under it and found again. `near` is a layout of nearly
+// the same group, when there is one.
+export type GroupJob = {
+  key: string;
+  ids: string[];
+  links: LayoutLink[];
+  shapes: Shape[];
+  near?: Group;
+};
 
-// A small group is laid out in each shape, so the groups can fill the room
-// together; a large one keeps the first.
-export function layoutGroup({ ids, links, shapes }: GroupJob): Group {
+// Lays a group out: by fitting what changed into the layout `near` holds, or
+// whole. A small group is laid out in each shape, so the groups can fill the
+// room together; a large one keeps the first.
+export function layoutGroup({ ids, links, shapes, near }: GroupJob): Group {
+  const grown = near && growGroup(ids, links, shapes, near);
+  if (grown) return grown;
   const aspects = ids.length <= SMALL_CLUSTER ? CLUSTER_ASPECTS : CLUSTER_ASPECTS.slice(0, 1);
   const forms = aspects.map((aspect) => layoutCluster(ids, links, shapes, aspect));
   // Packing chooses among the shapes that came out clean, when any did.
   const clean = forms.filter((form) => form.flaws === 0);
-  return { size: ids.length, forms: clean.length > 0 ? clean : forms };
+  return {
+    size: ids.length,
+    forms: clean.length > 0 ? clean : forms,
+    links: links.map((link) => link.id),
+    changes: 0,
+  };
+}
+
+// How much of a group may come and go before it is laid out whole again:
+// little enough that the map stays about as tidy as a fresh one.
+const MAX_CHANGE = 0.03;
+
+// Fits what changed into a layout of nearly the same group: each new thought
+// finds a place near the ones it's linked to, and every other dot stays where
+// it is. Null when that wouldn't do.
+function growGroup(ids: string[], links: LayoutLink[], shapes: Shape[], near: Group): Group | null {
+  if (ids.length <= GROWS_ABOVE || near.links === undefined || near.changes === undefined) return null;
+  const cluster = near.forms[0];
+  const old = new Map(cluster.nodes.map((node) => [node.id, node]));
+  const had = new Set(near.links);
+  // A new thought is placed to suit its lines, and a dismissed line that comes
+  // back finds its ends where they were. Any other new line would run between
+  // dots that were never placed for it.
+  if (links.some((l) => !had.has(l.id) && old.has(l.sourceId) && old.has(l.targetId))) return null;
+  for (const link of links) had.add(link.id);
+  const dismissed = had.size - links.length;
+
+  const current = new Set(ids);
+  let { changes } = near;
+  for (const id of old.keys()) if (!current.has(id)) changes += 1;
+  const arrived = new Set<string>();
+  const byId = new Map<string, LayoutNode>();
+  const nodes = ids.map((id, i): LayoutNode => {
+    const shape = shapes[i];
+    const was = old.get(id);
+    if (was?.w !== shape.w || was.h !== shape.h) changes += 1;
+    // A name that outgrew the air around it needs a new place too.
+    const stays = was !== undefined && shape.w <= was.w + CLEARANCE / 2 && shape.h <= was.h;
+    if (!stays) arrived.add(id);
+    const node = { id, ...shape, x: stays ? was.x : undefined, y: stays ? was.y : undefined };
+    byId.set(id, node);
+    return node;
+  });
+  if (changes + dismissed > ids.length * MAX_CHANGE) return null;
+
+  const ideal = Math.sqrt((cluster.w * cluster.h) / cluster.nodes.length) * 0.45;
+  const pairs = links.map((link): Pair => [
+    byId.get(link.sourceId) as LayoutNode,
+    byId.get(link.targetId) as LayoutNode,
+  ]);
+  // A new thought starts just below the middle of what it's linked to; one
+  // linked only to other new thoughts waits until they have a place.
+  let waiting = nodes.filter((node) => arrived.has(node.id));
+  while (waiting.length > 0) {
+    const left = waiting.filter((node) => {
+      const linked = pairs.flatMap(([a, b]) => (a === node ? [b] : b === node ? [a] : []));
+      const placed = linked.filter((other) => other.x !== undefined).map(pos);
+      if (placed.length === 0) return true;
+      node.x = placed.reduce((sum, p) => sum + p.x, 0) / placed.length + ideal * 0.5;
+      node.y = placed.reduce((sum, p) => sum + p.y, 0) / placed.length + ideal;
+      return false;
+    });
+    if (left.length === waiting.length) return null;
+    waiting = left;
+  }
+
+  // The room grows with the group, to the right and down.
+  const wider = Math.max(1, Math.sqrt(nodes.length / cluster.nodes.length));
+  const room = { x0: 0, y0: 0, x1: cluster.w * wider, y1: cluster.h * wider };
+  const flaws = refine(nodes, pairs, { ideal, seed: 1, room, hold: 5, heat: 1, only: arrived });
+  return { size: ids.length, forms: [cornered(nodes, flaws)], links: [...had], changes };
 }
