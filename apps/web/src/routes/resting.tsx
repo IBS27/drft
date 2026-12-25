@@ -1,7 +1,8 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useConvexAuth, useMutation } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import { ageLabel } from "../features/thoughts/format";
+import { ThoughtLink } from "../features/thoughts/ThoughtLink";
 import { useCachedQuery } from "../features/thoughts/useCachedQuery";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
 import { useToday } from "../features/thoughts/useToday";
@@ -54,8 +55,7 @@ function Resting() {
               key={t._id}
               className={`cv-row -mx-2.5 flex items-center gap-2 rounded-card pr-2.5 transition-colors hover:bg-tint ${i > 0 ? "divided" : ""}`}
             >
-              <Link
-                to="/thought/$thoughtId"
+              <ThoughtLink
                 params={{ thoughtId: t._id }}
                 onPointerEnter={() => prewarm(t._id)}
                 onPointerDown={() => prewarm(t._id)}
@@ -75,7 +75,7 @@ function Resting() {
                     <span className="min-w-0 truncate">· {t.restingNote}</span>
                   )}
                 </span>
-              </Link>
+              </ThoughtLink>
               <button
                 type="button"
                 onClick={() => void wake({ thoughtId: t._id }).catch(() => {})}
