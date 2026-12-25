@@ -10,7 +10,8 @@
     "lint": "oxlint",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "shots": "bun shots/run.ts"
   },
   "dependencies": {
     "@clerk/clerk-react": "^5.25.0",
@@ -34,6 +35,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^6.0.3",
     "oxlint": "^1.71.0",
+    "playwright-core": "1.66.1",
     "tailwindcss": "^4.1.0",
     "typescript": "~6.0.2",
     "vite": "^8.1.1",
