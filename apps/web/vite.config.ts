@@ -35,13 +35,15 @@ const MIME: Record<string, string> = {
 // landing page, "/privacy" its privacy page, "/_astro/*" and "/robots.txt"
 // its build assets, and "/?signin" bypasses the landing so its CTA reaches
 // the app's sign-in screen. The landing is served from apps/landing/dist —
-// built when this dev server starts, rebuilt (then page-reloaded) when
-// apps/landing sources change.
+// built the first time a landing page or asset is requested, then rebuilt
+// (and page-reloaded) when apps/landing sources change. A dev server that is
+// only ever asked for the app (signed in, "/?signin", any other route) never
+// pays for an Astro build or for watching the landing sources.
 // Astro's own dev-module URLs (/src/*, /@vite/*) would collide with this
 // server's, so the built output is what production-faithful dev serving
 // requires; for focused landing work with HMR, run `bun dev` in apps/landing.
 function landingSite(): Plugin {
-  let building: Promise<boolean> = Promise.resolve(false)
+  let building: Promise<boolean> | undefined
 
   const build = (server: ViteDevServer): Promise<boolean> => {
     building = new Promise((resolve) => {
@@ -59,23 +61,28 @@ function landingSite(): Plugin {
     name: 'drft:landing-site',
     apply: 'serve',
     configureServer(server) {
-      server.config.logger.info('building landing site (apps/landing)…')
-      void build(server)
-
       const watched = [path.join(landingRoot, 'src'), path.join(landingRoot, 'public'), path.join(landingRoot, 'astro.config.mjs')]
-      server.watcher.add(watched)
       let timer: ReturnType<typeof setTimeout> | undefined
-      server.watcher.on('all', (_event, file) => {
-        if (!watched.some((w) => file === w || file.startsWith(w + path.sep))) return
-        clearTimeout(timer)
-        timer = setTimeout(() => {
-          void build(server).then((ok) => {
-            if (!ok) return
-            server.config.logger.info('landing rebuilt — reloading')
-            server.ws.send({ type: 'full-reload', path: '*' })
-          })
-        }, 300)
-      })
+
+      // The first landing request builds the site and starts watching its
+      // sources; every later one waits on whichever build is newest.
+      const landing = (): Promise<boolean> => {
+        if (building) return building
+        server.config.logger.info('building landing site (apps/landing)…')
+        server.watcher.add(watched)
+        server.watcher.on('all', (_event, file) => {
+          if (!watched.some((w) => file === w || file.startsWith(w + path.sep))) return
+          clearTimeout(timer)
+          timer = setTimeout(() => {
+            void build(server).then((ok) => {
+              if (!ok) return
+              server.config.logger.info('landing rebuilt — reloading')
+              server.ws.send({ type: 'full-reload', path: '*' })
+            })
+          }, 300)
+        })
+        return build(server)
+      }
 
       server.middlewares.use((req, res, next) => {
         const url = new URL(req.url ?? '/', 'http://localhost')
@@ -90,7 +97,7 @@ function landingSite(): Plugin {
         const file = path.normalize(path.join(landingDist, page ?? decodeURIComponent(url.pathname)))
         if (!file.startsWith(landingDist + path.sep)) return next()
 
-        void building.then(async () => {
+        void landing().then(async () => {
           try {
             let body = await readFile(file)
             if (page) {
