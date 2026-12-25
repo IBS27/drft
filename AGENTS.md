@@ -17,6 +17,7 @@ From `apps/web`: `bun dev` · `bun run build` · `bun run lint` · `bun run type
 From `apps/landing`: `bun dev` · `bun run build` · `bun run typecheck`
 The web dev server mirrors production routing (see `landingSite` in `apps/web/vite.config.ts`; keep its `isSignedIn` in step with the `/` rewrite in `apps/web/vercel.json`): signed-out `/` serves the landing site, `/privacy` the privacy policy, `/?signin` bypasses the landing. It builds `apps/landing` on start and rebuilds + reloads on landing source changes — no second dev server needed; use `bun dev` in `apps/landing` only for focused landing work with HMR.
 From `packages/backend`: `bun run dev` (convex dev) · `bun run typecheck`
+From the repo root: `bun run check` runs every typecheck, lint and test above side by side and prints only what failed (`scripts/check.sh web backend` for some packages, `CHECK_JOBS=2` to run fewer at once). Use it instead of chaining the commands one after another.
 Whenever the iOS Simulator is needed, use the iPhone 17 Pro Max simulator. Never build with signing disabled (e.g. `CODE_SIGNING_ALLOWED=NO`) — it strips the entitlements, silently breaking Clerk sign-in and the capture queue.
 
 ### iOS from the Linux machine
