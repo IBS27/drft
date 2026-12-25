@@ -8,7 +8,7 @@ against the Stillness tokens in `docs/design.html`.
 ## Commands
 
 ```sh
-bun dev            # assume it's already running
+bun dev            # check for one already running first
 bun run typecheck
 bun run lint
 bun run build
