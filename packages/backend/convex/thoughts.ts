@@ -1,10 +1,11 @@
-import { v } from "convex/values";
+import { getConvexSize, getDocumentSize, v } from "convex/values";
+import type { Infer } from "convex/values";
 import {
   paginationOptsValidator,
   paginationResultValidator,
 } from "convex/server";
 import { mutation, query } from "./_generated/server";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { isAccountDeleting } from "./account";
@@ -31,6 +32,23 @@ const HELD_LIMIT = 200;
 const HELD_NOTES_EXCERPT_LIMIT = 400;
 // A device's id for one capture is a UUID; anything much longer isn't one.
 const CLIENT_ID_LIMIT = 64;
+// One batch of captures. The iOS queue sends this many at most
+// (CaptureQueue.swift), and far fewer bytes than a transaction may write.
+const CAPTURES_LIMIT = 50;
+// Convex stores no larger document.
+const DOCUMENT_BYTES_LIMIT = 1_048_576;
+// One embedding request takes 8,191 tokens a text and 300,000 in all, and
+// fails whole. A token is at least a byte, so a full batch of texts this
+// short always fits; a longer one is enriched by itself, as it always was.
+const EMBED_TOGETHER_BYTES = 6_000;
+
+const refusalValidator = v.union(
+  v.literal("empty"),
+  v.literal("clientId"),
+  v.literal("tooLong"),
+);
+
+const isClientId = (id: string) => id.length > 0 && id.length <= CLIENT_ID_LIMIT;
 
 const collectionRowValidator = v.object({
   _id: v.id("thoughts"),
@@ -104,6 +122,16 @@ async function ownedThought(ctx: QueryCtx, thoughtId: Id<"thoughts">) {
   return thought;
 }
 
+type Capture = { text: string; clientId?: string; createdAt?: number };
+type Refusal = Infer<typeof refusalValidator>;
+type Outcome = { thoughtId: Id<"thoughts"> } | { refused: Refusal };
+
+const REFUSALS: Record<Refusal, string> = {
+  empty: "Empty thought",
+  clientId: "Invalid clientId",
+  tooLong: "Thought is too long",
+};
+
 // Capture stays dumb: insert text + timestamp, return. Embedding and linking
 // happen asynchronously in enrichment.ts, and only with the user's
 // permission to send thought text to OpenAI (consent.ts).
@@ -115,6 +143,100 @@ async function ownedThought(ctx: QueryCtx, thoughtId: Id<"thoughts">) {
 // should show it where it belongs, not at the moment the phone found
 // signal. It can't be in the future, and a value that isn't a time at all
 // is ignored rather than refused — capture never fails over bookkeeping.
+//
+// Every capture is written here, alone or with others: the account and its
+// permission are read once, the thoughts are written in the order given, and
+// one enrichment covers them all. A capture that can never be kept is
+// answered as refused rather than thrown, so it takes nothing down with it.
+async function keep(
+  ctx: MutationCtx,
+  userId: string,
+  captures: Capture[],
+): Promise<Outcome[]> {
+  const [deleting, aiAllowed, found] = await Promise.all([
+    isAccountDeleting(ctx, userId),
+    allowsAiConnections(ctx, userId),
+    Promise.all(
+      captures.map(({ clientId }) =>
+        clientId !== undefined && isClientId(clientId)
+          ? ctx.db
+              .query("thoughts")
+              .withIndex("by_user_clientId", (q) =>
+                q.eq("userId", userId).eq("clientId", clientId),
+              )
+              .first()
+          : null,
+      ),
+    ),
+  ]);
+  if (deleting) throw new Error("Account is being deleted");
+
+  const now = Date.now();
+  const outcomes: Outcome[] = [];
+  const keptByClientId = new Map<string, Id<"thoughts">>();
+  const together: Id<"thoughts">[] = [];
+  const alone: Id<"thoughts">[] = [];
+  let oldest = now;
+  for (const [i, { text, clientId, createdAt: capturedAt }] of captures.entries()) {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      outcomes.push({ refused: "empty" });
+      continue;
+    }
+    if (clientId !== undefined && !isClientId(clientId)) {
+      outcomes.push({ refused: "clientId" });
+      continue;
+    }
+    // Sent before, or twice in this very batch.
+    const kept =
+      found[i]?._id ??
+      (clientId !== undefined ? keptByClientId.get(clientId) : undefined);
+    if (kept) {
+      outcomes.push({ thoughtId: kept });
+      continue;
+    }
+    const createdAt =
+      capturedAt !== undefined && Number.isFinite(capturedAt) && capturedAt > 0
+        ? Math.min(capturedAt, now)
+        : now;
+    const thought = {
+      userId,
+      text: trimmed,
+      createdAt,
+      status: "open" as const,
+      ...(clientId !== undefined ? { clientId } : {}),
+    };
+    if (getDocumentSize(thought) > DOCUMENT_BYTES_LIMIT) {
+      outcomes.push({ refused: "tooLong" });
+      continue;
+    }
+    const thoughtId = await ctx.db.insert("thoughts", thought);
+    outcomes.push({ thoughtId });
+    if (clientId !== undefined) keptByClientId.set(clientId, thoughtId);
+    (getConvexSize(trimmed) > EMBED_TOGETHER_BYTES ? alone : together).push(
+      thoughtId,
+    );
+    oldest = Math.min(oldest, createdAt);
+  }
+
+  // A thought that waited on the device may already be old enough to
+  // come back; the return loop isn't expecting one (selection.ts).
+  if (oldest < now - CAPTURE_LAG_MS)
+    await returnNoLaterThan(ctx, userId, oldest + MIN_AGE_MS);
+  if (aiAllowed) {
+    if (together.length > 1) {
+      await ctx.scheduler.runAfter(0, internal.enrichment.enrichMany, {
+        thoughtIds: together,
+      });
+    } else {
+      alone.push(...together);
+    }
+    for (const thoughtId of alone)
+      await ctx.scheduler.runAfter(0, internal.enrichment.enrich, { thoughtId });
+  }
+  return outcomes;
+}
+
 export const capture = mutation({
   args: {
     text: v.string(),
@@ -122,52 +244,46 @@ export const capture = mutation({
     createdAt: v.optional(v.number()),
   },
   returns: v.id("thoughts"),
-  handler: async (ctx, { text, clientId, createdAt: capturedAt }) => {
+  handler: async (ctx, args) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) throw new Error("Not signed in");
-    const userId = identity.subject;
-    const trimmed = text.trim();
-    if (!trimmed) throw new Error("Empty thought");
-    if (
-      clientId !== undefined &&
-      (clientId.length === 0 || clientId.length > CLIENT_ID_LIMIT)
-    ) {
-      throw new Error("Invalid clientId");
-    }
-    const [deleting, kept, aiAllowed] = await Promise.all([
-      isAccountDeleting(ctx, userId),
-      clientId !== undefined
-        ? ctx.db
-            .query("thoughts")
-            .withIndex("by_user_clientId", (q) =>
-              q.eq("userId", userId).eq("clientId", clientId),
-            )
-            .first()
-        : Promise.resolve(null),
-      allowsAiConnections(ctx, userId),
-    ]);
-    if (deleting) throw new Error("Account is being deleted");
-    if (kept) return kept._id;
-    const now = Date.now();
-    const createdAt =
-      capturedAt !== undefined && Number.isFinite(capturedAt) && capturedAt > 0
-        ? Math.min(capturedAt, now)
-        : now;
-    const thoughtId = await ctx.db.insert("thoughts", {
-      userId,
-      text: trimmed,
-      createdAt,
-      status: "open",
-      ...(clientId !== undefined ? { clientId } : {}),
-    });
-    // A thought that waited on the device may already be old enough to
-    // come back; the return loop isn't expecting one (selection.ts).
-    if (createdAt < now - CAPTURE_LAG_MS)
-      await returnNoLaterThan(ctx, userId, createdAt + MIN_AGE_MS);
-    if (aiAllowed) {
-      await ctx.scheduler.runAfter(0, internal.enrichment.enrich, { thoughtId });
-    }
-    return thoughtId;
+    const [outcome] = await keep(ctx, identity.subject, [args]);
+    if ("refused" in outcome) throw new Error(REFUSALS[outcome.refused]);
+    return outcome.thoughtId;
+  },
+});
+
+// What a device collected while it was offline, in one transaction. One
+// outcome per capture, in order. Resending is safe: a clientId already kept
+// is answered with its thought. `userId` is whose captures the device says
+// these are; null means the session has since become somebody else's, and
+// nothing was written.
+export const captureMany = mutation({
+  args: {
+    userId: v.string(),
+    captures: v.array(
+      v.object({
+        text: v.string(),
+        clientId: v.string(),
+        createdAt: v.number(),
+      }),
+    ),
+  },
+  returns: v.union(
+    v.null(),
+    v.array(
+      v.union(
+        v.object({ thoughtId: v.id("thoughts") }),
+        v.object({ refused: refusalValidator }),
+      ),
+    ),
+  ),
+  handler: async (ctx, { userId, captures }) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (!identity) throw new Error("Not signed in");
+    if (identity.subject !== userId) return null;
+    if (captures.length > CAPTURES_LIMIT) throw new Error("Too many captures");
+    return await keep(ctx, userId, captures);
   },
 });
 

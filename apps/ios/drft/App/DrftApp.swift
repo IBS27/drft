@@ -37,9 +37,15 @@ struct DrftApp: App {
 
         let authService = AuthService()
         let convexService = ConvexService()
-        let captureQueue = CaptureQueue(deploymentUrl: ConvexService.deploymentUrl) { capture in
-            try await convexService.capture(capture)
-        }
+        let captureQueue = CaptureQueue(
+            deploymentUrl: ConvexService.deploymentUrl,
+            send: { capture in
+                try await convexService.capture(capture)
+            },
+            sendBatch: { captures, ownerID in
+                try await convexService.captureMany(captures, ownerID: ownerID)
+            }
+        )
         authService.load()
 
         _authService = State(initialValue: authService)
