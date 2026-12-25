@@ -1,4 +1,9 @@
-import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
+import {
+  Link,
+  useElementScrollRestoration,
+  useNavigate,
+  useRouterState,
+} from "@tanstack/react-router";
 import { useConvex, useConvexAuth, useQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -26,12 +31,14 @@ import { Wordmark } from "../ui/Wordmark";
 import { ageLabel, clip, orderRows, type Group, GROUP_LABEL } from "./format";
 import { useCachedQuery } from "./useCachedQuery";
 import { useCollection } from "./useCollection";
+import { useFirstRows } from "./useFirstRows";
 import { useThoughtPrewarm } from "./useThoughtPrewarm";
 import { useToday } from "./useToday";
 
 type ThoughtSearch = { from?: "held" };
 const FROM_HELD: ThoughtSearch = { from: "held" };
 const FROM_HOME: ThoughtSearch = {};
+const RAIL_SCROLL = "rail";
 
 type RailThought = {
   _id: Id<"thoughts">;
@@ -162,6 +169,11 @@ export const Rail = memo(function Rail() {
     if (!data) return { pinned: null, groups: [] };
     return orderRows<RailThought>(data.thoughts, data.resurfacedId, now);
   }, [data, now]);
+
+  // Drawn rows only; `flat` below (j/k) walks the full `ordered`. A reload
+  // that will scroll the rail back to where it was gets every row at once.
+  const kept = useElementScrollRestoration({ id: RAIL_SCROLL });
+  const shown = useFirstRows(ordered.groups, (kept?.scrollY ?? 0) > 0);
 
   const flat = useMemo(
     () => [
@@ -319,6 +331,7 @@ export const Rail = memo(function Rail() {
           role="region"
           aria-label="collection"
           aria-busy={loading}
+          data-scroll-restoration-id={RAIL_SCROLL}
           className="h-full overflow-y-auto px-3 pt-4 pb-10 [scrollbar-width:none]"
         >
           {finding ? (
@@ -346,7 +359,7 @@ export const Rail = memo(function Rail() {
                   search={search}
                 />
               )}
-              {ordered.groups.map(({ group, rows }, gi) => (
+              {shown.map(({ group, rows }, gi) => (
                 <div key={group}>
                   <GroupHeader group={group} first={gi === 0 && !(ordered.pinned && !onHome)} />
                   {rows.map((t) => (

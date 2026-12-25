@@ -1,9 +1,14 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import {
+  createFileRoute,
+  Link,
+  useElementScrollRestoration,
+} from "@tanstack/react-router";
 import { memo, useMemo } from "react";
 import { openSearch } from "../features/search/openSearch";
 import { CaptureField } from "../features/thoughts/CaptureField";
 import { ageLabel, orderRows, GROUP_LABEL } from "../features/thoughts/format";
 import { useCollection } from "../features/thoughts/useCollection";
+import { useFirstRows } from "../features/thoughts/useFirstRows";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
 import { useToday } from "../features/thoughts/useToday";
 import {
@@ -58,6 +63,11 @@ function Collection() {
     return orderRows(thoughts, resurfacedId, now);
   }, [desktop, thoughts, resurfacedId, now]);
 
+  // Coming back to a scrolled list, the router scrolls as soon as the page
+  // has rendered — every row has to be there for it to land on the same one.
+  const kept = useElementScrollRestoration({ getElement: () => window });
+  const shown = useFirstRows(groups, (kept?.scrollY ?? 0) > 0);
+
   const hasList = loading || thoughts.length > 0;
 
   return (
@@ -110,7 +120,7 @@ function Collection() {
             ) : (
               <>
                 {pinned && <BackToday t={pinned} prewarm={prewarm} />}
-                {groups.map(({ group, rows }) => (
+                {shown.map(({ group, rows }) => (
                   <div key={group}>
                     <h2 className="px-4 pt-7 pb-0.5 text-[13px] font-medium text-pl">
                       {GROUP_LABEL[group]}
