@@ -9,11 +9,12 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Id, TableNames } from "./_generated/dataModel";
 import { internal } from "./_generated/api";
 import { revokeAppleGrant } from "./appleRevocation";
+import { deleteFeed, restartFeed } from "./collectionFeed";
 import { fetchWithTimeout } from "./fetchWithTimeout";
 
 // Account deletion: the Clerk user and everything stored for them —
 // thoughts, their embeddings, connections, notes, resurfacings, settings,
-// consent.
+// consent, the collection's feed.
 //
 // The user's confirmation commits the deletion. From then on the server
 // drives it to completion on its own: the purge is scheduled in the same
@@ -130,6 +131,7 @@ export const purge = internalMutation({
   handler: async (ctx, { userId }) => {
     let documents = PURGE_DOCUMENT_BUDGET;
     let thoughtBytes = PURGE_THOUGHT_BYTES_BUDGET;
+    let feedRestarted = false;
     const drop = async (rows: { _id: Id<TableNames> }[]) => {
       for (const row of rows) await ctx.db.delete(row._id);
       documents -= rows.length;
@@ -184,6 +186,9 @@ export const purge = internalMutation({
         ))
       )
         return await continueLater();
+      // An open tab lets go of the rows as they go.
+      if (!feedRestarted) await restartFeed(ctx, userId);
+      feedRestarted = true;
       if (await drop([thought])) return await continueLater();
     }
     if (thoughtBytes <= 0) return await continueLater();
@@ -199,6 +204,7 @@ export const purge = internalMutation({
     )
       return await continueLater();
     await deleteSettingsAndConsent(ctx, userId);
+    await deleteFeed(ctx, userId);
 
     const deletion = await deletionOf(ctx, userId);
     if (deletion) await ctx.db.patch(deletion._id, { purgedAt: Date.now() });
