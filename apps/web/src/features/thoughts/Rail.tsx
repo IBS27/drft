@@ -590,7 +590,7 @@ const RailRow = memo(function RailRow({
   const held = heldAt !== undefined;
   const link = (
     <ThoughtLink
-      thoughtId={id}
+      params={{ thoughtId: id }}
       search={search}
       onPointerEnter={(e) => prewarm(id, e)}
       onPointerDown={() => prewarm(id)}

@@ -40,7 +40,9 @@ describe("ThoughtLink href", () => {
     ["a b/c?d#e%é", HELD, undefined],
   ])("matches <Link> for %s %o", (thoughtId, search, expected) => {
     const { hrefOf } = setup();
-    const href = hrefOf(<ThoughtLink thoughtId={thoughtId as Id<"thoughts">} search={search} />);
+    const href = hrefOf(
+      <ThoughtLink params={{ thoughtId: thoughtId as Id<"thoughts"> }} search={search} />,
+    );
     expect(href).toBe(
       hrefOf(<Link to="/thought/$thoughtId" params={{ thoughtId }} search={search} />),
     );

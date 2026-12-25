@@ -14,10 +14,10 @@ const cancelPreload = () => clearTimeout(pendingPreload);
 
 // <Link> for long lists of thoughts. Every <Link> subscribes to the router's
 // location and rebuilds its own on each navigation, which adds up over 500
-// rows. This one builds its href once and subscribes to nothing, so the
-// caller says which row is current (aria-current).
+// rows. This one takes the same params and search but builds its href once and
+// subscribes to nothing, so the caller says which row is current (aria-current).
 export function ThoughtLink({
-  thoughtId,
+  params: { thoughtId },
   search,
   onFocus,
   ...props
@@ -25,7 +25,7 @@ export function ThoughtLink({
   ComponentProps<"a">,
   "href" | "onClick" | "onBlur" | "onMouseEnter" | "onMouseLeave" | "onTouchStart"
 > & {
-  thoughtId: Id<"thoughts">;
+  params: { thoughtId: Id<"thoughts"> };
   search?: ThoughtSearch;
 }) {
   const router = useRouter();
