@@ -15,15 +15,11 @@ import { CAPTURE_LAG_MS, MIN_AGE_MS, eligibleAt } from "./selection";
 
 const CONNECTIONS_PER_DIRECTION_LIMIT = 50;
 const CONNECTIONS_PER_GRAPH_THOUGHT_LIMIT = 50;
-// Upper bound for the single-scan live-edge fast path (connections map & held).
+// Upper bound for the single-scan live-edge fast path (connections map).
 // Beyond this, queries fall back to per-thought indexed walks.
 const LIVE_CONNECTIONS_FAST_LIMIT = 4_000;
 const GRAPH_THOUGHTS_FAST_LIMIT = 1_000;
 const GRAPH_OVERFLOW_GET_LIMIT = 500;
-// Keep the single-scan notes fast path well under Convex's 16 MiB query read
-// limit (400 notes × 20 KB max = 8 MB); larger accounts fall back to reading
-// only the ≤ 200 held thoughts' notes.
-const HELD_NOTES_FAST_LIMIT = 400;
 const COLLECTION_LIMIT = 500;
 const PREVIEW_LIMIT = 160;
 const NOTES_LIMIT = 20_000;
@@ -568,17 +564,13 @@ export const held = query({
   handler: async (ctx) => {
     const identity = await ctx.auth.getUserIdentity();
     if (!identity) return [];
-    const [rows, edgesCarryOwner, notesCarryOwner] = await Promise.all([
-      ctx.db
-        .query("thoughts")
-        .withIndex("by_user_heldAt", (q) =>
-          q.eq("userId", identity.subject).gte("heldAt", 0),
-        )
-        .order("desc")
-        .take(HELD_LIMIT),
-      migrated(ctx, "connectionOwners"),
-      migrated(ctx, "noteOwners"),
-    ]);
+    const rows = await ctx.db
+      .query("thoughts")
+      .withIndex("by_user_heldAt", (q) =>
+        q.eq("userId", identity.subject).gte("heldAt", 0),
+      )
+      .order("desc")
+      .take(HELD_LIMIT);
     // Resting clears the hold, so every row should be open; the filter
     // only keeps a stray write from showing a set-down thought here.
     const thoughts = rows.flatMap((t) =>
@@ -614,109 +606,51 @@ export const held = query({
       if (score > (b.get(fromId) ?? 0)) b.set(fromId, score);
     };
 
-    // Every held↔held edge has both ends in `heldIds`. When edges/notes carry
-    // their owner and there are many held thoughts, single indexed user scans
-    // replace up to 400 per-thought N+1 queries in one parallel round-trip.
-    const allEdgesPromise =
-      edgesCarryOwner && thoughts.length > 8
-        ? ctx.db
+    // Only what the page shows is read: each held thought's own outgoing
+    // live links (a held↔held link starts at a held thought) and its own
+    // note. Nothing else of the account is in the read set, so a note saved
+    // or a link made elsewhere doesn't re-run this.
+    const [fromLists, notes] = await Promise.all([
+      Promise.all(
+        thoughts.map(({ thought }) =>
+          ctx.db
             .query("connections")
-            .withIndex("by_user_dismissedAt", (q) =>
-              q.eq("userId", identity.subject).eq("dismissedAt", undefined),
+            .withIndex("by_from_and_dismissedAt", (q) =>
+              q.eq("fromId", thought._id).eq("dismissedAt", undefined),
             )
-            .take(LIVE_CONNECTIONS_FAST_LIMIT)
-        : Promise.resolve(null);
-
-    const allNotesPromise =
-      notesCarryOwner && thoughts.length > 8
-        ? ctx.db
+            .take(CONNECTIONS_PER_DIRECTION_LIMIT),
+        ),
+      ),
+      Promise.all(
+        thoughts.map(({ thought }) =>
+          ctx.db
             .query("notes")
-            .withIndex("by_user", (q) => q.eq("userId", identity.subject))
-            .take(HELD_NOTES_FAST_LIMIT)
-        : Promise.resolve(null);
-
-    const [allEdges, allNotes] = await Promise.all([
-      allEdgesPromise,
-      allNotesPromise,
+            .withIndex("by_thought", (q) => q.eq("thoughtId", thought._id))
+            .first(),
+        ),
+      ),
     ]);
+    for (const list of fromLists)
+      for (const c of list) recordEdge(c.fromId, c.toId, c.score);
 
-    const noteTextByThought = new Map<Id<"thoughts">, string>();
-    const needEdgeFallback =
-      allEdges === null || allEdges.length >= LIVE_CONNECTIONS_FAST_LIMIT;
-    const needNoteFallback =
-      allNotes === null || allNotes.length >= HELD_NOTES_FAST_LIMIT;
-
-    if (!needEdgeFallback) {
-      for (const c of allEdges) {
-        recordEdge(c.fromId, c.toId, c.score);
-      }
-    }
-    if (!needNoteFallback) {
-      for (const n of allNotes) {
-        if (heldIds.has(n.thoughtId)) {
-          noteTextByThought.set(n.thoughtId, n.text);
-        }
-      }
-    }
-
-    if (needEdgeFallback || needNoteFallback) {
-      const [fromLists, perThoughtNotes] = await Promise.all([
-        needEdgeFallback
-          ? Promise.all(
-              thoughts.map(({ thought }) =>
-                ctx.db
-                  .query("connections")
-                  .withIndex("by_from_and_dismissedAt", (q) =>
-                    q.eq("fromId", thought._id).eq("dismissedAt", undefined),
-                  )
-                  .take(CONNECTIONS_PER_DIRECTION_LIMIT),
-              ),
-            )
-          : Promise.resolve(null),
-        needNoteFallback
-          ? Promise.all(
-              thoughts.map(({ thought }) =>
-                ctx.db
-                  .query("notes")
-                  .withIndex("by_thought", (q) =>
-                    q.eq("thoughtId", thought._id),
-                  )
-                  .first(),
-              ),
-            )
-          : Promise.resolve(null),
-      ]);
-      if (fromLists) {
-        for (const list of fromLists) {
-          for (const c of list) {
-            recordEdge(c.fromId, c.toId, c.score);
-          }
-        }
-      }
-      if (perThoughtNotes) {
-        for (let i = 0; i < perThoughtNotes.length; i += 1) {
-          const n = perThoughtNotes[i];
-          if (n) noteTextByThought.set(thoughts[i].thought._id, n.text);
-        }
-      }
-    }
-
-    return thoughts.map(({ thought, heldAt }) => {
+    return thoughts.map(({ thought, heldAt }, i) => {
       const best = bestByThought.get(thought._id);
       const links = best
         ? [...best]
             .map(([otherId, score]) => ({ otherId, score }))
-            .sort((a, b) => b.score - a.score)
+            // Strongest first; equal scores keep one fixed order.
+            .sort(
+              (a, b) =>
+                b.score - a.score ||
+                (a.otherId < b.otherId ? -1 : a.otherId > b.otherId ? 1 : 0),
+            )
         : [];
       return {
         _id: thought._id,
         text: thought.text,
         createdAt: thought.createdAt,
         heldAt,
-        notes: (noteTextByThought.get(thought._id) ?? "").slice(
-          0,
-          HELD_NOTES_EXCERPT_LIMIT,
-        ),
+        notes: (notes[i]?.text ?? "").slice(0, HELD_NOTES_EXCERPT_LIMIT),
         links,
       };
     });
