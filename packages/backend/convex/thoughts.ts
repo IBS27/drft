@@ -1,4 +1,4 @@
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import {
   paginationOptsValidator,
   paginationResultValidator,
@@ -33,6 +33,8 @@ const collectionRowValidator = v.object({
   preview: v.string(),
   createdAt: v.number(),
   heldAt: v.optional(v.number()),
+  // Present (and true) only when `preview` is the thought's whole text.
+  whole: v.optional(v.boolean()),
 });
 
 // One card on the Held page: the whole thought, the start of your notes,
@@ -82,12 +84,22 @@ function preview(text: string): string {
   return "";
 }
 
-function collectionRow(thought: Doc<"thoughts">) {
+// `whole` says the preview is the thought, to the character: one line, no
+// longer than the cut, nothing trimmed. A reader that has the row then has
+// the words and can show them before asking for the thought. Left out
+// otherwise, so the rows of longer thoughts cost nothing more, and a reader
+// that doesn't know the field (iOS, older web tabs) sees the row it always
+// has.
+function collectionRow(
+  thought: Doc<"thoughts">,
+): Infer<typeof collectionRowValidator> {
+  const firstLine = preview(thought.text);
   return {
     _id: thought._id,
-    preview: preview(thought.text),
+    preview: firstLine,
     createdAt: thought.createdAt,
     heldAt: thought.heldAt,
+    whole: firstLine === thought.text ? true : undefined,
   };
 }
 
