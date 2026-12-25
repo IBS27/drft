@@ -36,6 +36,7 @@ export function ThoughtLink({
   // The router's `defaultPreload: "intent"`: load the page's code on the
   // same signs of intent, after the same short rest, as a <Link> does.
   const preload = () => {
+    if (router.options.defaultPreload !== "intent") return;
     router.preloadRoute(thoughtLocation(thoughtId, search)).catch(() => {});
   };
   const preloadSoon = () => {
