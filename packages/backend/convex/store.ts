@@ -1,4 +1,5 @@
 import { v } from "convex/values";
+import type { Infer } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
 import { internal } from "./_generated/api";
@@ -57,47 +58,64 @@ export const enrichmentContext = internalQuery({
 // few other thoughts, resonant enough, not already linked. The action has
 // been away at the API, so the thought, its owner's permission and each
 // far end are checked again first.
-export const enriched = internalMutation({
-  args: {
-    thoughtId: v.id("thoughts"),
-    embedding: v.array(v.float64()),
-    neighbours: v.array(
-      v.union(
-        v.object({ embeddingId: v.id("thoughtEmbeddings"), score: v.number() }),
-        // A hit from the legacy index on thoughts (see migrationState.ts).
-        v.object({ thoughtId: v.id("thoughts"), score: v.number() }),
-      ),
+const enrichedThought = v.object({
+  thoughtId: v.id("thoughts"),
+  embedding: v.array(v.float64()),
+  neighbours: v.array(
+    v.union(
+      v.object({ embeddingId: v.id("thoughtEmbeddings"), score: v.number() }),
+      // A hit from the legacy index on thoughts (see migrationState.ts), or
+      // a thought written just before this one in the same transaction.
+      v.object({ thoughtId: v.id("thoughts"), score: v.number() }),
     ),
-  },
-  handler: async (ctx, { thoughtId, embedding, neighbours }) => {
-    const thought = await ctx.db.get(thoughtId);
-    if (!thought || !(await allowsAiConnections(ctx, thought.userId))) return;
-    await saveEmbedding(ctx, thought, embedding);
+  ),
+});
 
-    const sorted = [...neighbours]
-      .filter((hit) => hit.score >= LINK_THRESHOLD)
-      .sort((a, b) => b.score - a.score);
-    const seen = new Set<Id<"thoughts">>();
-    let weighed = 0;
-    let linked = 0;
-    for (const hit of sorted) {
-      if (weighed === LINK_CANDIDATES || linked === MAX_LINKS_PER_ENRICH) break;
-      // Resolved only once the hit is weighed: an embedding row is ~12 KB,
-      // and the loop usually stops after the first two.
-      const toId =
-        "thoughtId" in hit
-          ? hit.thoughtId
-          : (await ctx.db.get(hit.embeddingId))?.thoughtId;
-      // A thought enriched again finds itself first; that is not a neighbour.
-      // Nor is one already weighed: while embeddings are being moved, the
-      // same thought can come back from both searches.
-      if (toId === thoughtId || (toId && seen.has(toId))) continue;
-      if (toId) seen.add(toId);
-      weighed += 1;
-      if (toId && (await link(ctx, thought, toId, hit.score))) linked += 1;
-    }
+export const enriched = internalMutation({
+  args: enrichedThought.fields,
+  handler: saveAndLink,
+});
+
+// The same for a batch, in the order given: one transaction, so an open
+// connections map hears of all their links at once.
+export const enrichedMany = internalMutation({
+  args: { thoughts: v.array(enrichedThought) },
+  handler: async (ctx, { thoughts }) => {
+    for (const thought of thoughts) await saveAndLink(ctx, thought);
   },
 });
+
+async function saveAndLink(
+  ctx: MutationCtx,
+  { thoughtId, embedding, neighbours }: Infer<typeof enrichedThought>,
+) {
+  const thought = await ctx.db.get(thoughtId);
+  if (!thought || !(await allowsAiConnections(ctx, thought.userId))) return;
+  await saveEmbedding(ctx, thought, embedding);
+
+  const sorted = [...neighbours]
+    .filter((hit) => hit.score >= LINK_THRESHOLD)
+    .sort((a, b) => b.score - a.score);
+  const seen = new Set<Id<"thoughts">>();
+  let weighed = 0;
+  let linked = 0;
+  for (const hit of sorted) {
+    if (weighed === LINK_CANDIDATES || linked === MAX_LINKS_PER_ENRICH) break;
+    // Resolved only once the hit is weighed: an embedding row is ~12 KB,
+    // and the loop usually stops after the first two.
+    const toId =
+      "thoughtId" in hit
+        ? hit.thoughtId
+        : (await ctx.db.get(hit.embeddingId))?.thoughtId;
+    // A thought enriched again finds itself first; that is not a neighbour.
+    // Nor is one already weighed: while embeddings are being moved, the
+    // same thought can come back from both searches.
+    if (toId === thoughtId || (toId && seen.has(toId))) continue;
+    if (toId) seen.add(toId);
+    weighed += 1;
+    if (toId && (await link(ctx, thought, toId, hit.score))) linked += 1;
+  }
+}
 
 // Two enrichments can run at once (a seeded batch does), so uniqueness is
 // enforced here, in the transaction. Either direction counts, and a
