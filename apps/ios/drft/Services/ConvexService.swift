@@ -137,14 +137,44 @@ final class ConvexService {
     }
 
     func capture(_ capture: PendingCapture) async throws -> String {
-        try await client.mutation(
-            "thoughts:capture",
-            with: [
-                "text": capture.text,
-                "clientId": capture.clientID,
-                "createdAt": (capture.createdAt.timeIntervalSince1970 * 1000).rounded(),
-            ]
+        try await client.mutation("thoughts:capture", with: Self.arguments(for: capture))
+    }
+
+    private struct CaptureResult: Decodable {
+        let thoughtId: String?
+    }
+
+    /// Several captures in one round trip. Nil when the server's session isn't
+    /// `ownerID`'s; it stored nothing.
+    func captureMany(
+        _ captures: [PendingCapture],
+        ownerID: String
+    ) async throws -> [CaptureOutcome]? {
+        let results: [CaptureResult]? = try await client.mutation(
+            "thoughts:captureMany",
+            with: Self.arguments(for: captures, ownerID: ownerID)
         )
+        return results?.map { $0.thoughtId == nil ? .refused : .kept }
+    }
+
+    // Nonisolated, so what they build can be handed to the client off the
+    // main actor.
+    private nonisolated static func arguments(
+        for captures: [PendingCapture],
+        ownerID: String
+    ) -> [String: ConvexEncodable?] {
+        let encoded: [ConvexEncodable?] = captures.map { arguments(for: $0) }
+        return ["userId": ownerID, "captures": encoded]
+    }
+
+    private nonisolated static func arguments(
+        for capture: PendingCapture
+    ) -> [String: ConvexEncodable?] {
+        [
+            "text": capture.text,
+            "clientId": capture.clientID,
+            "createdAt": (capture.createdAt.timeIntervalSince1970 * 1000).rounded(),
+        ]
     }
 
     func collection(date: String) -> AnyPublisher<Collection, ClientError> {
