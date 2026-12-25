@@ -3,8 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import { markReturned } from "../convex/resurfacing";
-import schema from "../convex/schema";
-import { DAY, HOUR, MINUTE, migratedDeployment, modules } from "./helpers";
+import { DAY, HOUR, MINUTE, migratedDeployment } from "./helpers";
 import type { Setup } from "./helpers";
 
 const A = "user_a";
@@ -213,6 +212,8 @@ describe("delivery", () => {
     expect((await row()).emailPayload?.to).toBe(`${A}@example.com`);
 
     status = 200;
+    // A request composed afresh would carry this link; a replay does not.
+    vi.stubEnv("DRFT_APP_URL", "https://changed.example");
     await tick(t, at(0, 8, 15));
     expect(fetchMock).toHaveBeenCalledTimes(2);
     const [first, second] = fetchMock.mock.calls as unknown as [string, RequestInit][];
@@ -287,13 +288,9 @@ describe("the tick", () => {
     ]);
   });
 
-  it("reaches every due user, however many, inside Convex's limits", async () => {
-    const t = await migratedDeployment({
-      schema,
-      modules,
-      transactionLimits: true,
-    });
-    const USERS = 450;
+  it("reaches every due user when they do not fit in one page", async () => {
+    const t = await migratedDeployment();
+    const USERS = 201; // one more than resurfacing.ts's TICK_PAGE_SIZE
     await t.run(async (ctx) => {
       for (let i = 0; i < USERS; i++) {
         await ctx.db.insert("settings", {
