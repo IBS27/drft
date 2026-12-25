@@ -37,7 +37,14 @@ export const enrich = internalAction({
 export const enrichMany = internalAction({
   args: { thoughtIds: v.array(v.id("thoughts")) },
   handler: async (ctx, { thoughtIds }) => {
-    await enrichThoughts(ctx, thoughtIds);
+    try {
+      await enrichThoughts(ctx, thoughtIds);
+    } catch (error) {
+      // One refused text or one bad moment must not leave a whole page
+      // unconnected: each thought still without an embedding gets its own try.
+      await ctx.runMutation(internal.store.enrichApart, { thoughtIds });
+      throw error;
+    }
   },
 });
 

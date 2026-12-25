@@ -1,6 +1,7 @@
 import { v } from "convex/values";
 import { internalMutation, internalQuery } from "./_generated/server";
 import type { MutationCtx } from "./_generated/server";
+import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { LINK_CANDIDATES, LINK_THRESHOLD, MAX_LINKS_PER_ENRICH } from "./ai/limits";
 import { allowsAiConnections } from "./consent";
@@ -141,6 +142,25 @@ export const patchThoughtEmbedding = internalMutation({
   handler: async (ctx, { thoughtId, embedding }) => {
     const thought = await ctx.db.get(thoughtId);
     if (thought) await saveEmbedding(ctx, thought, embedding);
+  },
+});
+
+// What a failed `enrichMany` leaves behind, one `enrich` each: only once, as
+// `enrich` has no such fallback. Later, so a provider that is down has a
+// moment to recover, and in turn, so each can still link to the one before.
+const ENRICH_APART_DELAY_MS = 30_000;
+const ENRICH_APART_STEP_MS = 1_000;
+
+export const enrichApart = internalMutation({
+  args: { thoughtIds: v.array(v.id("thoughts")) },
+  handler: async (ctx, { thoughtIds }) => {
+    let delay = ENRICH_APART_DELAY_MS;
+    for (const thoughtId of thoughtIds) {
+      const thought = await ctx.db.get(thoughtId);
+      if (!thought || (await hasEmbedding(ctx, thought))) continue;
+      await ctx.scheduler.runAfter(delay, internal.enrichment.enrich, { thoughtId });
+      delay += ENRICH_APART_STEP_MS;
+    }
   },
 });
 
