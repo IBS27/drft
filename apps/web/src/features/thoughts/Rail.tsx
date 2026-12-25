@@ -43,7 +43,8 @@ type RailThought = {
 // Desktop edge rail (mounted ONLY at >= 64rem so mobile browsers never run
 // rail hooks, subscriptions, or grouping).
 export const Rail = memo(function Rail() {
-  const { date, dayStart: now } = useToday();
+  const today = useToday();
+  const now = today.dayStart;
   const activeId = useRouterState({
     select: (s) =>
       (s.matches.find((match) => match.routeId === "/thought/$thoughtId")
@@ -60,7 +61,7 @@ export const Rail = memo(function Rail() {
   const backTo = fromHeld ? "/held" : "/";
   const convex = useConvex();
   const { isAuthenticated } = useConvexAuth();
-  const data = useCollection(date);
+  const data = useCollection(today);
   const [restingOpen, setRestingOpen] = useState(false);
 
   // Only check whether ANY resting thought exists while collapsed (1 DB read);

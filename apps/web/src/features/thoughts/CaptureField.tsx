@@ -2,12 +2,13 @@ import { useAuth } from "@clerk/clerk-react";
 import { useMutation } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Id } from "@drft/backend/convex/_generated/dataModel";
 import { readSeenUser } from "../auth/seenUser";
 import { useSession } from "../auth/useSession";
 import { Check } from "../ui/Icons";
-import { captureDayLabel, clockTime, localDate, previewOf, refreshFormatters } from "./format";
+import { insertCaptured } from "./collectionParts";
+import { captureDayLabel, clockTime, refreshFormatters } from "./format";
 import { drain, queue } from "./pendingCaptures";
+import { currentToday } from "./useToday";
 
 // Desktop autofocus invites typing; on touch the same attribute pops the
 // keyboard over the collection on every visit.
@@ -70,26 +71,8 @@ export const CaptureField = memo(function CaptureField() {
     if (userId) ownerRef.current = userId;
   }, [userId]);
   const capture = useMutation(api.thoughts.capture).withOptimisticUpdate(
-    (localStore, args) => {
-      // The kept thought appears in the collection the instant the dot
-      // does, not a round-trip later. Convex swaps in the real row.
-      const now = Date.now();
-      const date = localDate(now);
-      const current = localStore.getQuery(api.thoughts.collection, { date });
-      if (!current) return;
-      localStore.setQuery(api.thoughts.collection, { date }, {
-        ...current,
-        thoughts: [
-          {
-            _id: crypto.randomUUID() as Id<"thoughts">,
-            preview: previewOf(args.text),
-            createdAt: now,
-            heldAt: undefined,
-          },
-          ...current.thoughts,
-        ],
-      });
-    },
+    (localStore, args) =>
+      insertCaptured(localStore, currentToday(), args.text, Date.now()),
   );
   const [text, setText] = useState("");
   const [kept, setKept] = useState(false);
