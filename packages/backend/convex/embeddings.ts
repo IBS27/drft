@@ -38,3 +38,16 @@ export async function saveEmbedding(
   if (thought.embedding !== undefined)
     await ctx.db.patch(thought._id, { embedding: undefined });
 }
+
+// The scale the vector indexes score on.
+export function cosineSimilarity(a: number[], b: number[]) {
+  let dot = 0;
+  let aa = 0;
+  let bb = 0;
+  for (let i = 0; i < a.length; i++) {
+    dot += a[i] * b[i];
+    aa += a[i] * a[i];
+    bb += b[i] * b[i];
+  }
+  return dot / Math.sqrt(aa * bb);
+}
