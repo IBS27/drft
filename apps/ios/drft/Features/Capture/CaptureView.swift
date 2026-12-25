@@ -68,8 +68,13 @@ struct CaptureView: View {
                     TextField(
                         "",
                         text: $model.text,
+                        // Hidden while a kept thought is confirmed: the
+                        // field is already empty then, and the prompt
+                        // should not flash in as the words leave.
                         prompt: Text("Write a thought…")
-                            .foregroundStyle(Stillness.placeholder),
+                            .foregroundStyle(
+                                model.isCaptureVisible ? Stillness.placeholder : Color.clear
+                            ),
                         axis: .vertical
                     )
                         .textFieldStyle(.plain)
