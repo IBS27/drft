@@ -1,10 +1,12 @@
 // @vitest-environment edge-runtime
 import { convexTest } from "convex-test";
+import type { OptimisticLocalStore } from "convex/browser";
 import type { ConvexReactClient } from "convex/react";
 import { getFunctionName, type FunctionReference } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseKept, type LocalChanges } from "../../../apps/web/src/features/thoughts/collectionFeed";
 import { CollectionStore } from "../../../apps/web/src/features/thoughts/collectionStore";
+import { showCaptured, showHeld } from "../../../apps/web/src/features/thoughts/localChanges";
 import { api, internal } from "../convex/_generated/api";
 import type { Id } from "../convex/_generated/dataModel";
 import schema from "../convex/schema";
@@ -271,6 +273,23 @@ describe("following the collection", () => {
     expect(tab.store.getView()).toEqual(await whole(t));
   });
 
+  it("keeps the server's last row when one past it shares its millisecond", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await plant(t, 503);
+    await t.run(async (ctx) => {
+      const last = await ctx.db.get(ids[3]);
+      await ctx.db.patch(ids[2], { createdAt: last!.createdAt });
+    });
+    const tab = new Tab(t);
+    await tab.settle();
+    for (const change of [api.thoughts.hold, api.thoughts.letGo]) {
+      await as(t).mutation(change, { thoughtId: ids[2] });
+      await tab.settle();
+      expect(tab.store.getView()?.thoughts.at(-1)?._id).toBe(ids[3]);
+      expect(tab.store.getView()).toEqual(await whole(t));
+    }
+  });
+
   it("empties an open tab as its account is purged, batch by batch", async () => {
     const t = convexTest(schema, modules);
     const ids = await plant(t, 5);
@@ -338,6 +357,31 @@ describe("following the collection", () => {
     expect(tab.kept).toBe(kept);
     await tab.round();
     expect(tab.store.getView()).toEqual(await whole(t));
+  });
+
+  it("shows what this tab does before `changes` has first answered", async () => {
+    const t = convexTest(schema, modules);
+    const [held] = await plant(t, 3);
+    const tab = new Tab(t);
+    await tab.round();
+    // The rows are up and `changes` is still on its way.
+    const row = { _id: "pending" as Id<"thoughts">, preview: "mine", createdAt: 1 };
+    const store = {
+      getAllQueries: (query: FunctionReference<"query">) =>
+        [...tab.open.values()].filter((w) => getFunctionName(w.query) === getFunctionName(query)),
+      setQuery: (query: FunctionReference<"query">, _: unknown, value: unknown) => {
+        for (const w of store.getAllQueries(query)) w.value = value;
+        for (const w of store.getAllQueries(query)) for (const callback of w.callbacks) callback();
+      },
+    } as unknown as OptimisticLocalStore;
+    showCaptured(store, row);
+    showHeld(store, held, NOW);
+    expect(tab.store.getView()?.thoughts[0]).toEqual(row);
+    expect(tab.store.getView()?.thoughts.at(-1)).toMatchObject({ _id: held, heldAt: NOW });
+    expect(tab.kept).not.toContain("pending");
+    await tab.settle();
+    expect(tab.store.getView()).toEqual(await whole(t));
+    expect([...tab.open.values()].map((w) => getFunctionName(w.query))).toEqual(["thoughts:changes"]);
   });
 
   it.each([

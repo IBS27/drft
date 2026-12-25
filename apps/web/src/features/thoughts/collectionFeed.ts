@@ -92,6 +92,7 @@ export type Local = {
   held: ReadonlyMap<Row["_id"], number | undefined>;
 };
 export type LocalChanges = Changes & { local?: Local };
+export type LocalSnapshot = Snapshot & { local?: Local };
 
 export function collectionOf(
   rows: Row[],
