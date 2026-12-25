@@ -32,6 +32,7 @@ vi.mock("convex/react", async () => {
       args === "skip" ? undefined : answers.get(getFunctionName(query)),
   };
 });
+vi.mock("./useCollection", () => ({ useCollection: () => answers.get("collection") }));
 vi.mock("@clerk/clerk-react", () => ({
   useAuth: () => ({ isLoaded: true, userId: "user_test" }),
 }));
@@ -49,7 +50,7 @@ beforeEach(() => {
     preview: `thought ${i}`,
     createdAt: Date.now() - i * 40_000_000,
   });
-  answers.set("thoughts:collection", { thoughts: Array.from({ length: ROWS }, row), resurfacedId: null });
+  answers.set("collection", { thoughts: Array.from({ length: ROWS }, row), resurfacedId: null });
   answers.set("thoughts:hasResting", true);
   answers.set("thoughts:resting", [{ _id: "resting", preview: "resting", createdAt: 1, restedAt: 1 }]);
   answers.set("search:thoughts", [{ _id: "t7", text: "thought 7", status: "open", createdAt: 1 }]);
