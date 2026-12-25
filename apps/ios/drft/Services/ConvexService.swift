@@ -157,9 +157,18 @@ final class ConvexService {
 
     func thought(id: String) -> AnyPublisher<Thought?, ClientError> {
         stopPrewarmingThought(id: id)
+        return subscribeToThought(id: id)
+    }
+
+    /// The one place `thoughts:view` is subscribed to, so the page and its
+    /// prewarm send identical arguments and Convex shares a single query.
+    /// Notes are never shown on the phone; leaving them out also keeps notes
+    /// autosaves on the web from pushing the thought here again.
+    private func subscribeToThought(id: String) -> AnyPublisher<Thought?, ClientError> {
+        let args: [String: ConvexEncodable?] = ["thoughtId": id, "includeNotes": false]
         return client.subscribe(
             to: "thoughts:view",
-            with: ["thoughtId": id],
+            with: args,
             yielding: Thought?.self
         )
     }
@@ -197,24 +206,20 @@ final class ConvexService {
         guard thoughtCache[id] == nil, prewarmSubscriptions[id] == nil else { return }
         guard prewarmSubscriptions.count < Self.prewarmLimit else { return }
 
-        prewarmSubscriptions[id] = client.subscribe(
-            to: "thoughts:view",
-            with: ["thoughtId": id],
-            yielding: Thought?.self
-        )
-        .first()
-        .receive(on: DispatchQueue.main)
-        .sink(
-            receiveCompletion: { [weak self] _ in
-                self?.stopPrewarmingThought(id: id)
-            },
-            receiveValue: { [weak self] thought in
-                if let thought {
-                    self?.cacheThought(thought)
+        prewarmSubscriptions[id] = subscribeToThought(id: id)
+            .first()
+            .receive(on: DispatchQueue.main)
+            .sink(
+                receiveCompletion: { [weak self] _ in
+                    self?.stopPrewarmingThought(id: id)
+                },
+                receiveValue: { [weak self] thought in
+                    if let thought {
+                        self?.cacheThought(thought)
+                    }
+                    self?.stopPrewarmingThought(id: id)
                 }
-                self?.stopPrewarmingThought(id: id)
-            }
-        )
+            )
         prewarmTasks[id] = Task { @MainActor [weak self] in
             try? await Task.sleep(for: Self.prewarmDuration)
             guard !Task.isCancelled else { return }
