@@ -26,6 +26,9 @@ export default defineSchema({
     // one thought that has waited longest straight from an index instead
     // of scanning the collection. Absent = never returned.
     lastReturnedAt: v.optional(v.number()),
+    // When this thought's collection row last changed (collectionFeed.ts).
+    // Absent = not since it was captured, or since before this was kept.
+    changedAt: v.optional(v.number()),
     // Legacy home of the embedding; new ones are written to
     // `thoughtEmbeddings` only. Remove this field and the `by_embedding`
     // index below in the follow-up once migrations:backfillFastPaths has
@@ -52,6 +55,10 @@ export default defineSchema({
     // The Held page reads newest-held first; thoughts never held sort
     // below every timestamp, so a range over heldAt skips them in-index.
     .index("by_user_heldAt", ["userId", "heldAt"])
+    // What changed since a tab last heard, and (by _creationTime, which
+    // ends every index) what was added.
+    .index("by_user_changedAt", ["userId", "changedAt"])
+    .index("by_user_creationTime", ["userId"])
     .vectorIndex("by_embedding", {
       vectorField: "embedding",
       dimensions: 1536,
@@ -64,6 +71,13 @@ export default defineSchema({
       searchField: "text",
       filterFields: ["userId"],
     }),
+
+  // Set once thoughts of a user's have been deleted outright, which their
+  // `changedAt` can't tell. See collectionFeed.ts.
+  collectionFeeds: defineTable({
+    userId: v.string(),
+    epoch: v.number(),
+  }).index("by_user", ["userId"]),
 
   // A thought's embedding, apart from the thought. It is forty times the
   // size of everything else a thought carries and only the linker reads

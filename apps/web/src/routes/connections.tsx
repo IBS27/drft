@@ -1,10 +1,11 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useConvexAuth, usePaginatedQuery, useQuery } from "convex/react";
+import { useConvexAuth, usePaginatedQuery } from "convex/react";
 import { api } from "@drft/backend/convex/_generated/api";
 import { useEffect } from "react";
 import { useDesktop } from "../features/ui/useDesktop";
 import { ConnectionsGraph } from "../features/connections/ConnectionsGraph";
 import { useGroupLayouts } from "../features/connections/useGroupLayouts";
+import { useReturnedId } from "../features/thoughts/useCollection";
 import { useToday } from "../features/thoughts/useToday";
 import { Graph } from "../features/ui/Icons";
 import { PageHeader } from "../features/ui/PageHeader";
@@ -33,19 +34,14 @@ function Connections() {
     if (status === "CanLoadMore") loadMore(PAGE_SIZE);
   }, [loadMore, status]);
 
-  // Share the exact same `date` key as `Rail` so Convex deduplicates this
-  // subscription with zero extra server work.
+  // The Rail beside it follows the same collection: no extra server work.
   const { date } = useToday();
-  const collection = useQuery(
-    api.thoughts.collection,
-    isAuthenticated && desktop ? { date } : "skip",
-  );
-  const returnedId = collection?.resurfacedId ?? null;
+  const returnedId = useReturnedId(date, desktop);
   // The map is laid out once, when the last page is in.
   const { map, settled } = useGroupLayouts(
     results,
-    returnedId,
-    status === "Exhausted" && collection !== undefined,
+    returnedId ?? null,
+    status === "Exhausted" && returnedId !== undefined,
   );
   const loading = !settled;
 

@@ -100,7 +100,7 @@ export function useThoughtSearch(query: string) {
     // 2. Instant 0ms local matches from already-loaded in-memory collection
     if (readAs) {
       const kept = readMemoryCached<{ answer: Collection }>(readAs, "collection");
-      const rows = kept?.answer.thoughts;
+      const rows = kept?.answer?.thoughts;
       if (rows) {
         const lowers = getLowerPreviews(rows);
         const local: Hit[] = [];

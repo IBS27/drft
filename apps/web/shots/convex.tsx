@@ -40,5 +40,11 @@ const write = Object.assign(async () => null, { withOptimisticUpdate: () => writ
 export const useMutation = () => write;
 export const useAction = () => write;
 
-const client = { prewarmQuery: () => {} };
+const client = {
+  prewarmQuery: () => {},
+  watchQuery: (query: FunctionReference<"query">, args: Record<string, unknown> = {}) => ({
+    localQueryResult: () => ask(query, args),
+    onUpdate: () => () => {},
+  }),
+};
 export const useConvex = () => client;

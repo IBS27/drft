@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { internalMutation } from "./_generated/server";
 import { internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
+import { restartFeed } from "./collectionFeed";
 import { markReturned, returnNoLaterThan } from "./resurfacing";
 
 // Dev-only. Seeding plants the design doc's sample fragments (aged across
@@ -161,6 +162,8 @@ export const clear = internalMutation({
     for (const n of await ctx.db.query("notes").collect()) {
       if (sampleIds.has(n.thoughtId)) await ctx.db.delete(n._id);
     }
+    const losing = thoughts.filter((t) => sampleIds.has(t._id)).map((t) => t.userId);
+    for (const userId of new Set(losing)) await restartFeed(ctx, userId);
     let removed = 0;
     for (const id of sampleIds) {
       await ctx.db.delete(id);

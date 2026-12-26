@@ -14,6 +14,7 @@ import { Route as HomeRoute } from "../../routes/index";
 import { localDate } from "./format";
 import { Rail } from "./Rail";
 import { writeCached } from "./useCachedQuery";
+import { forgetCollection } from "./useCollection";
 
 // Every visit paints the remembered collection first and signs in to Convex
 // after. These render the real rail and the real home list over that switch.
@@ -42,6 +43,10 @@ vi.mock("convex/react", async () => {
   const client = {
     prewarmQuery: ({ query, args }: { query: Query; args: { thoughtId: string } }) =>
       convex.prewarmed.push(`${getFunctionName(query)} ${args.thoughtId}`),
+    watchQuery: () => ({
+      localQueryResult: () => undefined,
+      onUpdate: () => () => {},
+    }),
   };
   return {
     useConvex: () => client,
@@ -84,6 +89,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => reactRoot.unmount());
   host.remove();
+  forgetCollection();
 });
 
 async function mount(name: string, width: number, component?: RouteComponent) {
