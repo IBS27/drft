@@ -155,11 +155,17 @@ final class ConvexService {
         )
     }
 
+    // The phone never shows notes: leaving them out keeps the notes row out of
+    // the query, so a notes autosave on the web doesn't re-run it here.
+    private static func thoughtViewArgs(id: String) -> [String: ConvexEncodable?] {
+        ["thoughtId": id, "includeNotes": false]
+    }
+
     func thought(id: String) -> AnyPublisher<Thought?, ClientError> {
         stopPrewarmingThought(id: id)
         return client.subscribe(
             to: "thoughts:view",
-            with: ["thoughtId": id],
+            with: Self.thoughtViewArgs(id: id),
             yielding: Thought?.self
         )
     }
@@ -199,7 +205,7 @@ final class ConvexService {
 
         prewarmSubscriptions[id] = client.subscribe(
             to: "thoughts:view",
-            with: ["thoughtId": id],
+            with: Self.thoughtViewArgs(id: id),
             yielding: Thought?.self
         )
         .first()
