@@ -79,6 +79,8 @@ function nameOf(userId: string, key: string): Promise<string> {
   return promise;
 }
 
+const everyGroupOf = (userId: string) => IDBKeyRange.bound(`${userId}:`, `${userId}:\uffff`);
+
 // The kept layouts among `keys`, by key.
 export async function readGroups(userId: string, keys: string[]): Promise<Map<string, Group>> {
   const found = new Map<string, Group>();
@@ -104,6 +106,20 @@ export async function readGroups(userId: string, keys: string[]): Promise<Map<st
     // Nothing kept, as far as this visit can tell.
   }
   return found;
+}
+
+// Every layout this user has kept: the last map's worth.
+export async function readAllGroups(userId: string): Promise<Group[]> {
+  try {
+    const store = (await open()).transaction(STORE).objectStore(STORE);
+    return await new Promise<Group[]>((resolve, reject) => {
+      const request = store.getAll(everyGroupOf(userId));
+      request.onsuccess = () => resolve(request.result as Group[]);
+      request.onerror = () => reject(request.error);
+    });
+  } catch {
+    return [];
+  }
 }
 
 // Persists multiple laid-out groups in a single IndexedDB transaction.
@@ -132,8 +148,7 @@ export async function keepOnlyGroups(userId: string, keys: string[]): Promise<vo
     const keep = new Set(await Promise.all(keys.map((key) => nameOf(userId, key))));
     const transaction = (await open()).transaction(STORE, "readwrite");
     const store = transaction.objectStore(STORE);
-    const mine = IDBKeyRange.bound(`${userId}:`, `${userId}:\uffff`);
-    const request = store.getAllKeys(mine);
+    const request = store.getAllKeys(everyGroupOf(userId));
     request.onsuccess = () => {
       for (const name of request.result) if (!keep.has(String(name))) store.delete(name);
     };
