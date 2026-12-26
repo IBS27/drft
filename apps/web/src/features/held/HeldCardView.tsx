@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import type { Id } from "@drft/backend/convex/_generated/dataModel";
+import type { ThoughtPrewarm } from "../thoughts/useThoughtPrewarm";
 import { memo } from "react";
 import { heldAge } from "../thoughts/format";
 import { BookmarkSimple } from "../ui/Icons";
@@ -34,7 +35,7 @@ export const HeldCardView = memo(function HeldCardView({
   state: CardState;
   onFocusCard: (id: Id<"thoughts"> | null) => void;
   toggle: ToggleHold;
-  prewarm: (id: Id<"thoughts">) => void;
+  prewarm: ThoughtPrewarm;
 }) {
   const age = heldAge(card.heldAt, now);
   const trimmedNotes = card.notes.trim();
@@ -46,9 +47,9 @@ export const HeldCardView = memo(function HeldCardView({
       data-held-at={card.heldAt}
       data-hold-notice=""
       data-near={state !== "rest" ? "" : undefined}
-      onPointerEnter={() => {
+      onPointerEnter={(e) => {
         onFocusCard(card._id);
-        prewarm(card._id);
+        prewarm(card._id, e);
       }}
       onPointerLeave={() => onFocusCard(null)}
       onFocus={() => {

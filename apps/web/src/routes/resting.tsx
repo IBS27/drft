@@ -57,7 +57,7 @@ function Resting() {
               <Link
                 to="/thought/$thoughtId"
                 params={{ thoughtId: t._id }}
-                onPointerEnter={() => prewarm(t._id)}
+                onPointerEnter={(e) => prewarm(t._id, e)}
                 onPointerDown={() => prewarm(t._id)}
                 onFocus={() => prewarm(t._id)}
                 className="block min-w-0 flex-1 rounded-card py-3.5 pl-2.5"

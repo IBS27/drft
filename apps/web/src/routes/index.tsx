@@ -4,7 +4,7 @@ import { openSearch } from "../features/search/openSearch";
 import { CaptureField } from "../features/thoughts/CaptureField";
 import { ageLabel, orderRows, GROUP_LABEL } from "../features/thoughts/format";
 import { useCollection } from "../features/thoughts/useCollection";
-import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
+import { useThoughtPrewarm, type ThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
 import { useToday } from "../features/thoughts/useToday";
 import {
   ArrowBendUpLeft,
@@ -143,14 +143,14 @@ function BackToday({
   wide = false,
 }: {
   t: Row;
-  prewarm: (thoughtId: Id<"thoughts">) => void;
+  prewarm: ThoughtPrewarm;
   wide?: boolean;
 }) {
   return (
     <Link
       to="/thought/$thoughtId"
       params={{ thoughtId: t._id }}
-      onPointerEnter={() => prewarm(t._id)}
+      onPointerEnter={(e) => prewarm(t._id, e)}
       onPointerDown={() => prewarm(t._id)}
       onFocus={() => prewarm(t._id)}
       className={`group/back flex items-center rounded-[14px] bg-(--back-wash) ring-1 ring-(--back-edge) ring-inset transition-colors hover:bg-tint ${
@@ -190,13 +190,13 @@ const ThoughtRow = memo(function ThoughtRow({
   held: boolean;
   time: string;
   divided: boolean;
-  prewarm: (thoughtId: Id<"thoughts">) => void;
+  prewarm: ThoughtPrewarm;
 }) {
   return (
     <Link
       to="/thought/$thoughtId"
       params={{ thoughtId: id }}
-      onPointerEnter={() => prewarm(id)}
+      onPointerEnter={(e) => prewarm(id, e)}
       onPointerDown={() => prewarm(id)}
       onFocus={() => prewarm(id)}
       className={`cv-row flex items-baseline gap-5 rounded-card px-4 py-3.5 text-[16px] text-ink transition-colors hover:bg-tint [--inset:16px] ${
