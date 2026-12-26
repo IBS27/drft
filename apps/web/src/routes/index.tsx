@@ -3,6 +3,7 @@ import { memo, useMemo } from "react";
 import { openSearch } from "../features/search/openSearch";
 import { CaptureField } from "../features/thoughts/CaptureField";
 import { ageLabel, orderRows, GROUP_LABEL } from "../features/thoughts/format";
+import { ThoughtLink } from "../features/thoughts/ThoughtLink";
 import { useCollection } from "../features/thoughts/useCollection";
 import { useThoughtPrewarm, type ThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
 import { useToday } from "../features/thoughts/useToday";
@@ -193,8 +194,7 @@ const ThoughtRow = memo(function ThoughtRow({
   prewarm: ThoughtPrewarm;
 }) {
   return (
-    <Link
-      to="/thought/$thoughtId"
+    <ThoughtLink
       params={{ thoughtId: id }}
       onPointerEnter={(e) => prewarm(id, e)}
       onPointerDown={() => prewarm(id)}
@@ -210,6 +210,6 @@ const ThoughtRow = memo(function ThoughtRow({
         )}
         {time}
       </span>
-    </Link>
+    </ThoughtLink>
   );
 });
