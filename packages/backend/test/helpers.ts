@@ -14,10 +14,8 @@ export const DAY = 86_400_000;
 
 // A deployment as it is once migrations:backfillFastPaths has finished
 // (on an empty one it finishes at once): every reader on its fast path.
-export async function migratedDeployment(
-  options?: Parameters<typeof convexTest>[0],
-): Promise<Setup> {
-  const t = convexTest(options ?? schema, modules);
+export async function migratedDeployment(): Promise<Setup> {
+  const t = convexTest(schema, modules);
   await t.mutation(internal.migrations.backfillFastPaths, {});
   await t.finishAllScheduledFunctions(vi.runAllTimers);
   return t;
