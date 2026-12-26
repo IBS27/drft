@@ -15,10 +15,7 @@ export type GroupPlan = { jobs: GroupJob[]; links: LayoutLink[] };
 // (each one's page still says so) rather than floating as stray dots. The
 // rest fall into groups — thoughts linked to one another, directly or
 // through others — each laid out on its own.
-export function planGroups(
-  thoughts: GraphThought[],
-  returnedId: string | null,
-): GroupPlan {
+export function planGroups(thoughts: GraphThought[]): GroupPlan {
   const allIds = new Set<string>();
   for (let i = 0; i < thoughts.length; i += 1) allIds.add(thoughts[i]._id);
   const degree = new Map<string, number>();
@@ -90,17 +87,14 @@ export function planGroups(
   const jobs: GroupJob[] = [];
   for (const [top, group] of members) {
     const own = linksByRoot.get(top) ?? [];
-    const today = returnedId !== null && group.some((t) => t._id === returnedId) ? returnedId : null;
-    const shapes = group.map((thought) =>
-      shape(thought.text, degree.get(thought._id) ?? 0, thought._id === today),
-    );
+    const shapes = group.map((thought) => shape(thought.text, degree.get(thought._id) ?? 0));
     // What the group holds, and how wide its names measured: a layout kept
     // under this is never shown for names that have since come out another
-    // size (a font that failed to load, or a new cut of it).
+    // size (a font that failed to load, or a new cut of it). Which thought is
+    // back today is no part of it, so a new day finds the layout again.
     const key = JSON.stringify([
       group.map((thought) => [thought._id, thought.text]),
       own.map((link) => link.id),
-      today,
       shapes.map((s) => s.w),
     ]);
     jobs.push({ key, ids: group.map((thought) => thought._id), links: own, shapes });

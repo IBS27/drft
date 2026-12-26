@@ -10,9 +10,9 @@ import type { Group } from "./cluster";
 const DB = "drft:connections";
 const STORE = "groups";
 // Moves when the same group would be laid out differently (anything in
-// cluster.ts that changes where dots land): opening at a new version
-// empties the store.
-const VERSION = 3;
+// cluster.ts or measure.ts that changes where dots land): opening at a new
+// version empties the store.
+const VERSION = 4;
 
 // Groups already laid out this session, by what they hold, so a change to
 // one group leaves the others exactly as they were. Holds the current map

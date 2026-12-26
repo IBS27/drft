@@ -25,6 +25,7 @@ import {
 } from "./geometry";
 import type { GraphThought } from "./groups";
 import { placeLabels } from "./labels";
+import { PLAIN_WEIGHT, TODAY_WEIGHT } from "./measure";
 import type { Layout } from "./pack";
 import type { GroupLayouts } from "./useGroupLayouts";
 import { useMapLayout } from "./useMapLayout";
@@ -503,7 +504,7 @@ export function ConnectionsGraph({ map: latest }: { map: GroupLayouts | null }) 
                       strokeWidth={HALO}
                       strokeLinejoin="round"
                       fontSize={voice.size}
-                      fontWeight={voice.weight}
+                      fontWeight={node.id === returnedId ? TODAY_WEIGHT : PLAIN_WEIGHT}
                       className={`stroke-pg transition-[fill,opacity] duration-200 ${near || node.id === returnedId ? "fill-ink" : "fill-pt"} ${activeId && !near ? "opacity-40" : ""}`}
                     >
                       {node.lines.map((line, i) => (

@@ -111,8 +111,8 @@ export function useGroupLayouts(
   // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed by content
   const shown = useMemo(() => thoughts, [signature]);
   const plan = useMemo(
-    () => (ready && fontsReady ? planGroups(shown, returnedId) : null),
-    [shown, returnedId, ready, fontsReady],
+    () => (ready && fontsReady ? planGroups(shown) : null),
+    [shown, ready, fontsReady],
   );
 
   const [laid, setLaid] = useState<{ plan: GroupPlan; map: GroupLayouts } | null>(null);
@@ -121,9 +121,10 @@ export function useGroupLayouts(
     return layOut(plan, userId ?? null, (groups) =>
       setLaid({ plan, map: { thoughts: shown, returnedId, groups, links: plan.links } }),
     );
-    // `shown` and `returnedId` are what the plan was made from.
+    // `shown` is what the plan was made from. `returnedId` only says which
+    // thought is marked, so a new day finds every group in hand.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [plan, userId]);
+  }, [plan, returnedId, userId]);
 
   return { map: laid?.map ?? null, settled: laid !== null && laid.plan === plan };
 }
