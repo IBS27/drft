@@ -76,26 +76,24 @@ export const enriched = internalMutation({
     const sorted = [...neighbours]
       .filter((hit) => hit.score >= LINK_THRESHOLD)
       .sort((a, b) => b.score - a.score);
-    const resolvedIds = await Promise.all(
-      sorted.map(async (hit) =>
-        "thoughtId" in hit
-          ? hit.thoughtId
-          : (await ctx.db.get(hit.embeddingId))?.thoughtId,
-      ),
-    );
     const seen = new Set<Id<"thoughts">>();
     let weighed = 0;
     let linked = 0;
-    for (let i = 0; i < sorted.length; i++) {
+    for (const hit of sorted) {
       if (weighed === LINK_CANDIDATES || linked === MAX_LINKS_PER_ENRICH) break;
-      const toId = resolvedIds[i];
+      // Resolved only once the hit is weighed: an embedding row is ~12 KB,
+      // and the loop usually stops after the first two.
+      const toId =
+        "thoughtId" in hit
+          ? hit.thoughtId
+          : (await ctx.db.get(hit.embeddingId))?.thoughtId;
       // A thought enriched again finds itself first; that is not a neighbour.
       // Nor is one already weighed: while embeddings are being moved, the
       // same thought can come back from both searches.
       if (toId === thoughtId || (toId && seen.has(toId))) continue;
       if (toId) seen.add(toId);
       weighed += 1;
-      if (toId && (await link(ctx, thought, toId, sorted[i].score))) linked += 1;
+      if (toId && (await link(ctx, thought, toId, hit.score))) linked += 1;
     }
   },
 });
