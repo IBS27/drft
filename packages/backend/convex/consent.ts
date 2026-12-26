@@ -17,6 +17,8 @@ import { hasEmbedding } from "./embeddings";
 // later catches them up.
 
 const CATCH_UP_PAGE_SIZE = 100;
+// How long the next page waits for one that never says it has finished.
+const CATCH_UP_PATIENCE_MS = 60_000;
 
 export async function allowsAiConnections(
   ctx: QueryCtx,
@@ -84,6 +86,10 @@ export const allowed = internalQuery({
 // Enriches what was captured while permission was missing, a page at a
 // time — one enrichment action per page, not per thought. Re-checks
 // permission on every page so turning it off mid-way stops the walk.
+//
+// Pages take turns, so each can link to all the thoughts before it: the
+// next one is scheduled for later, and the enrichment brings it forward
+// when it ends, well or badly. If it dies, the next comes by itself.
 export const catchUp = internalMutation({
   args: { userId: v.string(), cursor: v.union(v.string(), v.null()) },
   returns: v.null(),
@@ -100,17 +106,32 @@ export const catchUp = internalMutation({
     for (let i = 0; i < result.page.length; i++) {
       if (!embedded[i]) thoughtIds.push(result.page[i]._id);
     }
-    if (thoughtIds.length > 0) {
+    const enriching = thoughtIds.length > 0;
+    const next = result.isDone
+      ? undefined
+      : await ctx.scheduler.runAfter(
+          enriching ? CATCH_UP_PATIENCE_MS : 0,
+          internal.consent.catchUp,
+          { userId, cursor: result.continueCursor },
+        );
+    if (enriching) {
       await ctx.scheduler.runAfter(0, internal.enrichment.enrichMany, {
         thoughtIds,
+        next,
       });
     }
-    if (!result.isDone) {
-      await ctx.scheduler.runAfter(0, internal.consent.catchUp, {
-        userId,
-        cursor: result.continueCursor,
-      });
-    }
+    return null;
+  },
+});
+
+export const catchUpNow = internalMutation({
+  args: { next: v.id("_scheduled_functions") },
+  returns: v.null(),
+  handler: async (ctx, { next }) => {
+    const job = await ctx.db.system.get(next);
+    if (job?.state.kind !== "pending") return null;
+    await ctx.scheduler.cancel(next);
+    await ctx.scheduler.runAfter(0, internal.consent.catchUp, job.args[0]);
     return null;
   },
 });
