@@ -11,6 +11,13 @@ struct PendingCapture: Sendable {
     let createdAt: Date
 }
 
+/// The server's answer for one thought of a batch.
+enum CaptureOutcome: Sendable {
+    case kept
+    /// The server can never store it, however often it is sent.
+    case refused
+}
+
 private struct CaptureQueueItem: Codable, Sendable {
     let id: UUID
     let text: String
@@ -106,6 +113,11 @@ private actor CaptureQueueStore {
     private var directoryPrepared = false
     private var didLoad = false
     private var items: [CaptureQueueItem] = []
+    /// Thoughts the server refused for good. They stay in the log, word for
+    /// word, but step aside so what was captured after them can go. Not
+    /// written down: each launch offers them again, in case the server has
+    /// since learned to take them.
+    private var refusedIDs: Set<UUID> = []
     private var lastSequence: UInt64 = 0
     private var recordCount = 0
 
@@ -114,13 +126,12 @@ private actor CaptureQueueStore {
     }
 
     func preload() -> Bool {
-        loadIfNeeded()
-        return !items.isEmpty
+        hasItems()
     }
 
     func hasItems() -> Bool {
         loadIfNeeded()
-        return !items.isEmpty
+        return items.contains { !refusedIDs.contains($0.id) }
     }
 
     func enqueue(id: UUID, text: String, createdAt: Date, ownerID: String?) {
@@ -166,16 +177,29 @@ private actor CaptureQueueStore {
         return true
     }
 
-    func oldestItem(ownerID: String) -> CaptureQueueItem? {
+    /// The next thoughts to send, oldest first: up to `count` of them and
+    /// `bytes` of text, but always at least one if any are waiting.
+    func oldestItems(ownerID: String, count: Int, bytes: Int) -> [CaptureQueueItem] {
         loadIfNeeded()
-        return items.first { $0.ownerID == ownerID }
+        var batch: [CaptureQueueItem] = []
+        var batchBytes = 0
+        for item in items where item.ownerID == ownerID && !refusedIDs.contains(item.id) {
+            batchBytes += item.text.utf8.count
+            guard batch.isEmpty || batchBytes <= bytes else { break }
+            batch.append(item)
+            if batch.count == count { break }
+        }
+        return batch
     }
 
-    func acknowledge(id: UUID) -> Bool {
+    /// Lets go of what the server kept, in one write, and sets aside what it
+    /// refused.
+    func settle(kept: Set<UUID>, refused: Set<UUID>) -> Bool {
         loadIfNeeded()
-        guard let index = items.firstIndex(where: { $0.id == id }) else { return true }
-        guard append([.remove(id)]) else { return false }
-        items.remove(at: index)
+        refusedIDs.formUnion(refused)
+        let sent = items.filter { kept.contains($0.id) }
+        guard append(sent.map { .remove($0.id) }) else { return false }
+        items.removeAll { kept.contains($0.id) }
         compactIfNeeded()
         return true
     }
@@ -267,7 +291,9 @@ private actor CaptureQueueStore {
         prepareDirectory(paths.dir)
 
         do {
-            let data = try encoded(records)
+            // Starts on a fresh line, in case the last write was cut short:
+            // joined to its remains, the first record would be unreadable.
+            let data = try Data([0x0A]) + encoded(records)
             if fileManager.fileExists(atPath: paths.log.path) {
                 let handle = try FileHandle(forWritingTo: paths.log)
                 defer { try? handle.close() }
@@ -407,9 +433,19 @@ private actor CaptureQueueStore {
 @MainActor
 final class CaptureQueue {
     typealias Sender = @MainActor @Sendable (PendingCapture) async throws -> String
+    /// Answers for each capture in order, or nil if the server's session
+    /// belongs to someone other than the owner and nothing was stored.
+    typealias BatchSender =
+        @MainActor @Sendable ([PendingCapture], _ ownerID: String) async throws -> [CaptureOutcome]?
+
+    /// The server takes no more than this many at once (`CAPTURES_LIMIT`).
+    private static let batchCount = 50
+    /// Small enough to get through on a poor connection before it drops.
+    private static let batchBytes = 256 * 1024
 
     private let store: CaptureQueueStore
     private let send: Sender
+    private let sendBatch: BatchSender
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(
         label: "com.srinivasib.drft.capture-queue.network"
@@ -426,6 +462,9 @@ final class CaptureQueue {
     private var persistBackgroundTasks: [UUID: UIBackgroundTaskIdentifier] = [:]
     private var isFlushing = false
     private var flushAgain = false
+    /// How many of the next thoughts to send one by one, because the server
+    /// turned down the batch they were in.
+    private var sendAlone = 0
     private var retryDelay: Int64 = 1
     private var retryTask: Task<Void, Never>?
     private var activeTask: Task<Void, Never>?
@@ -433,10 +472,12 @@ final class CaptureQueue {
 
     init(
         deploymentUrl: String,
-        send: @escaping Sender
+        send: @escaping Sender,
+        sendBatch: @escaping BatchSender
     ) {
         store = CaptureQueueStore(deploymentUrl: deploymentUrl)
         self.send = send
+        self.sendBatch = sendBatch
 
         // Preload off the main thread so cold launch never blocks on
         // containermanagerd App Group IPC or disk reads.
@@ -444,7 +485,8 @@ final class CaptureQueue {
             let nonEmpty = await store.preload()
             await MainActor.run {
                 guard let self else { return }
-                if !nonEmpty && !self.isFlushing && self.pendingEnqueueCount == 0 {
+                // Any thought kept since launch came after this answer.
+                if !nonEmpty && self.enqueueTailTask == nil {
                     self.mayHavePendingItems = false
                 } else if nonEmpty {
                     self.mayHavePendingItems = true
@@ -544,40 +586,82 @@ final class CaptureQueue {
     }
 
     private func sendQueuedItems() async {
+        var storeHasItems = true
         repeat {
             flushAgain = false
+            sendAlone = 0
 
             guard let ownerID = authenticatedUserID else { break }
             if !(await store.adoptOrphanedItems(ownerID: ownerID)) {
                 scheduleRetry()
                 return
             }
-            while authenticatedUserID == ownerID,
-                let item = await store.oldestItem(ownerID: ownerID)
-            {
-                do {
-                    _ = try await send(item.pendingCapture)
-                    guard authenticatedUserID == ownerID else {
-                        flushAgain = authenticatedUserID != nil
-                        break
-                    }
-                    guard await store.acknowledge(id: item.id) else {
-                        scheduleRetry()
-                        return
-                    }
-                    retryDelay = 1
-                } catch {
-                    if authenticatedUserID == ownerID {
-                        scheduleRetry()
-                    }
+            while authenticatedUserID == ownerID {
+                let batch = await store.oldestItems(
+                    ownerID: ownerID,
+                    count: sendAlone > 0 ? 1 : Self.batchCount,
+                    bytes: Self.batchBytes
+                )
+                guard !batch.isEmpty, authenticatedUserID == ownerID else { break }
+
+                let settled = await sendItems(batch, ownerID: ownerID)
+                // Sent, but perhaps not as its owner. It is offered again when
+                // they are back, and the server knows it if it was kept.
+                guard authenticatedUserID == ownerID else { break }
+                guard settled else {
+                    scheduleRetry()
                     return
                 }
+                retryDelay = 1
             }
+            if authenticatedUserID != nil, authenticatedUserID != ownerID {
+                flushAgain = true
+            }
+            // Inside the loop: a thought saved while this is being answered
+            // asks for another round, and nobody would hear it afterwards.
+            storeHasItems = await store.hasItems()
         } while flushAgain
 
-        let storeHasItems = await store.hasItems()
         mayHavePendingItems = pendingEnqueueCount > 0 || storeHasItems
         retryDelay = 1
+    }
+
+    /// Sends the thoughts and settles them on disk. False means try again
+    /// later; they are all still queued.
+    ///
+    /// Even one thought goes as a batch, because a batch names its owner. The
+    /// client holds a mutation while it is offline and sends it as whoever is
+    /// signed in when it's back; only the server can tell that it's not them.
+    private func sendItems(_ batch: [CaptureQueueItem], ownerID: String) async -> Bool {
+        if sendAlone > 0 {
+            sendAlone -= 1
+            guard (try? await send(batch[0].pendingCapture)) != nil,
+                authenticatedUserID == ownerID
+            else { return false }
+            return await store.settle(kept: [batch[0].id], refused: [])
+        }
+
+        do {
+            guard let outcomes = try await sendBatch(batch.map(\.pendingCapture), ownerID),
+                outcomes.count == batch.count,
+                authenticatedUserID == ownerID
+            else { return false }
+            var kept: Set<UUID> = []
+            var refused: Set<UUID> = []
+            for (item, outcome) in zip(batch, outcomes) {
+                switch outcome {
+                case .kept: kept.insert(item.id)
+                case .refused: refused.insert(item.id)
+                }
+            }
+            return await store.settle(kept: kept, refused: refused)
+        } catch {
+            // A server without batches, or one that wouldn't take this one.
+            // Go through the same thoughts one at a time, as ever.
+            guard authenticatedUserID == ownerID else { return false }
+            sendAlone = batch.count
+            return await sendItems(Array(batch.prefix(1)), ownerID: ownerID)
+        }
     }
 
     private func beginBackgroundTask() {
