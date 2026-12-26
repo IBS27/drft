@@ -178,6 +178,36 @@ function headOptimizations(): Plugin {
   }
 }
 
+// Stops a dev server nobody is using: no request and no open tab for two
+// hours (an open tab holds the HMR socket, so it keeps the server up). Forgotten
+// servers pile up across worktrees, and each holds memory and file watchers.
+// DRFT_DEV_IDLE_MINUTES changes the wait; 0 turns this off.
+function stopWhenIdle(): Plugin {
+  return {
+    name: 'drft:stop-when-idle',
+    apply: 'serve',
+    configureServer(server) {
+      const minutes = Number(process.env.DRFT_DEV_IDLE_MINUTES ?? 120)
+      if (!(minutes > 0)) return
+      const limit = minutes * 60_000
+      // performance.now() stands still while the machine sleeps, on Linux and macOS.
+      let lastUsed = performance.now()
+      server.middlewares.use((_req, _res, next) => {
+        lastUsed = performance.now()
+        next()
+      })
+      const timer = setInterval(() => {
+        if (server.ws.clients.size > 0) lastUsed = performance.now()
+        if (performance.now() - lastUsed < limit) return
+        clearInterval(timer)
+        server.config.logger.info(`nobody has used this server for ${minutes} minutes, stopping (DRFT_DEV_IDLE_MINUTES=0 keeps it running)`)
+        void server.close().finally(() => process.exit(0))
+      }, Math.min(limit, 60_000))
+      timer.unref()
+    },
+  }
+}
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -192,6 +222,7 @@ export default defineConfig({
     }),
     react(),
     tailwindcss(),
+    stopWhenIdle(),
     landingSite(),
     headOptimizations(),
   ],
