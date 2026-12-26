@@ -57,6 +57,24 @@ const collection: FunctionReturnType<Thoughts["collection"]> = {
   resurfacedId: id(8),
 };
 
+const todayRow = collection.thoughts.find((t) => t._id === collection.resurfacedId) ?? null;
+
+const snapshot: NonNullable<FunctionReturnType<Thoughts["snapshot"]>> = {
+  at: now,
+  epoch: 0,
+  thoughts: collection.thoughts,
+  more: false,
+  today: todayRow,
+};
+
+const changes: NonNullable<FunctionReturnType<Thoughts["changes"]>> = {
+  at: now,
+  behind: false,
+  rows: [],
+  gone: [],
+  today: todayRow,
+};
+
 const connectionGraph: FunctionReturnType<Thoughts["connectionGraph"]>["page"] = all
   .filter((t) => linksOf(t.i).length > 0)
   .map((t) => ({
@@ -125,6 +143,10 @@ export function answer(name: string, args: Record<string, unknown>): unknown {
   switch (name) {
     case "thoughts:collection":
       return collection;
+    case "thoughts:snapshot":
+      return snapshot;
+    case "thoughts:changes":
+      return changes;
     case "thoughts:connectionGraph":
       return connectionGraph;
     case "thoughts:held":
