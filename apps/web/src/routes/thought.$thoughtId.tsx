@@ -6,6 +6,7 @@ import { useHold } from "../features/held/useHold";
 import { ageLabel, dateLine, heldAge, returnedLabel } from "../features/thoughts/format";
 import { NotesField } from "../features/thoughts/NotesField";
 import { useWithoutRail } from "../features/thoughts/railPresence";
+import { useRememberedThought } from "../features/thoughts/useRememberedThought";
 import { useThoughtPrewarm } from "../features/thoughts/useThoughtPrewarm";
 import { useToday } from "../features/thoughts/useToday";
 import { BackLink } from "../features/ui/BackLink";
@@ -84,6 +85,12 @@ function ThoughtView() {
   );
   const prewarm = useThoughtPrewarm();
   const { dayStart: now } = useToday();
+  // Until the live answer lands, the words as this browser remembers them,
+  // when it has all of them. Only the words and their date: what the thought
+  // has become since (held, returned, set down, written on, linked) is the
+  // live answer's to say, and so is whether it is still here at all.
+  const remembered = useRememberedThought(id, view === undefined);
+  const shown = view ?? remembered;
 
   // A dismissed link lingers for a moment as an undo — the one-click
   // path back, same as everything else here. The click takes it off the
@@ -158,34 +165,40 @@ function ThoughtView() {
     <main className="flex min-h-dvh flex-col">
       <div className="flex flex-1 flex-col lg:pl-72 xl:pl-80">
         <BackHeader
-          label={view ? dateLine(view.createdAt, now) : undefined}
-          loading={view === undefined}
+          label={shown ? dateLine(shown.createdAt, now) : undefined}
+          loading={shown === undefined}
           backTo={backTo}
         />
-        {view === undefined ? (
-          <ThoughtSkeleton />
-        ) : view === null ? (
+        {view === null ? (
           <section className="flex flex-1 items-center justify-center pb-24">
             <span className="text-[15px] text-pl">This thought isn't here.</span>
           </section>
+        ) : !shown ? (
+          <ThoughtSkeleton />
         ) : (
+          // One section, keyed by the thought, for the remembered words and
+          // the live ones: when the answer lands the heading stays the same
+          // element with the same type, and the rest joins beneath it.
           <section
-            key={view._id}
+            key={id}
+            aria-busy={view ? undefined : true}
             className="mx-auto flex w-full max-w-[688px] flex-1 flex-col px-5 md:px-10"
           >
             <div className="group/thought flex w-full flex-col pt-4 pb-2 md:pt-2">
               <h1
                 className={`font-normal text-pretty whitespace-pre-wrap text-ink ${
-                  view.text.length > 240
+                  shown.text.length > 240
                     ? "text-[19px] leading-[1.55] tracking-[-0.008em] md:text-[21px]"
-                    : view.text.length > 90
+                    : shown.text.length > 90
                       ? "text-[23px] leading-[1.4] tracking-[-0.016em] md:text-[28px]"
                       : "max-w-[24ch] text-[27px] leading-[1.32] tracking-[-0.024em] md:text-[38px]"
                 }`}
               >
-                {view.text}
+                {shown.text}
               </h1>
 
+              {view ? (
+                <>
               <div className="mt-[18px] flex flex-wrap items-center gap-x-4 gap-y-2">
                 {view.lastReturnedAt && (
                   <span
@@ -313,6 +326,16 @@ function ThoughtView() {
                       Undo
                     </button>
                   )}
+                </div>
+              )}
+                </>
+              ) : (
+                // The pill holds the place of the thought's actions, where
+                // they will stand: under the (still empty) line of where it
+                // has been. Nothing here can be pressed before the live
+                // answer says what state the thought is in.
+                <div className="mt-[38px] flex w-full justify-start">
+                  <Skeleton className="h-9 w-[124px]" />
                 </div>
               )}
             </div>

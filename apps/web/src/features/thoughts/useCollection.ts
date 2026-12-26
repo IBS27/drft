@@ -10,8 +10,8 @@ export type Collection = FunctionReturnType<typeof api.thoughts.collection>;
 // today), but it is remembered under one name: the rows are the same rows
 // tomorrow, and the first visit of a day — the one the morning email
 // brings — should open on them rather than on placeholders.
-const NAME = "collection";
-type Kept = { date: string; answer: Collection };
+export const NAME = "collection";
+export type Kept = { date: string; answer: Collection };
 
 // Defer reclaiming legacy per-day cache keys until the browser is idle so
 // module evaluation never synchronously scans localStorage on cold boot.
