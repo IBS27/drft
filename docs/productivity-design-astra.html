@@ -1,0 +1,1149 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>drft · Plan the week</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&display=swap" rel="stylesheet">
+<style>
+/* Ember, including the slightly deeper rail and the raised writing surface. */
+:root {
+  --pg:#f5f3ee; --scr:#fbfaf7; --ink:#26241f; --mut:#716d64; --line:#d9d5ca;
+  --rail:#efece6; --dot:#c73e1d; --pt:#423f38; --pl:#5a564e; --ph:#8a857b;
+  --switch:#4a463f; --desk:#e6e2d9; --wash:#fbf4ee; --accent:#a5381d;
+  --lift:0 1px 2px #3a2c1c0c,0 6px 16px -10px #3a2c1c20;
+  --offset:126px; color-scheme:light;
+}
+:root[data-theme=dark] {
+  --pg:#181715; --scr:#23221f; --ink:#ebe8e1; --mut:#a6a298; --line:#3d3b36;
+  --rail:#141311; --dot:#cc4a24; --pt:#cdc9bf; --pl:#bdb8ae; --ph:#8f8a80;
+  --switch:#a6a298; --desk:#100f0e; --wash:#281e1a; --accent:#f29172;
+  --lift:0 1px 2px #0005,0 10px 28px -14px #0009; color-scheme:dark;
+}
+* {box-sizing:border-box}
+html {scroll-padding-top:var(--offset);-webkit-font-smoothing:antialiased}
+body {margin:0;background:var(--pg);color:var(--ink);font:400 16px/1.52 Geist,system-ui,sans-serif}
+h1,h2,h3,h4,p,figure {margin:0}
+h1,h2,h3,h4,strong,b {font-weight:550}
+h1,h2,h3 {line-height:1.13;letter-spacing:-.036em;text-wrap:balance}
+h1 {font-size:clamp(32px,3.5vw,50px);font-weight:500;letter-spacing:-.052em}
+h2 {font-size:clamp(29px,3vw,41px)}
+h3 {font-size:clamp(23px,2.2vw,30px)}
+h4 {font-size:17px;letter-spacing:-.015em}
+p {color:var(--pl);text-wrap:pretty}
+button,textarea,input,select {font:inherit;color:inherit}
+button,a {touch-action:manipulation}
+button,a.link,.pill {display:inline-flex;align-items:center;justify-content:center;gap:7px}
+button,select {cursor:pointer}
+button {background:none;border:0;padding:0;border-radius:999px;line-height:1.35}
+button:disabled {cursor:default}
+a {color:inherit;text-decoration:none}
+a:hover,button:not(:disabled):hover {color:var(--accent)}
+:focus-visible {outline:2px solid var(--dot);outline-offset:3px}
+svg {display:block}
+.i {width:1.2em;height:1.2em;stroke:currentColor;stroke-width:1.65;stroke-linecap:round;stroke-linejoin:round;fill:none;flex:none}
+.flex,.between,.brand,.label {display:flex;align-items:center;gap:10px}
+.between {justify-content:space-between}
+.wrap {flex-wrap:wrap}
+.grow {flex:1;min-width:0}
+.brand {font-size:18px;font-weight:620;gap:.43em;letter-spacing:-.03em}
+.brand svg {height:.74em}
+.label,small,figcaption {font-size:13px;color:var(--pl)}
+.label {gap:6px;font-weight:500}
+.now {color:var(--accent)}
+.dot {display:inline-block;border-radius:50%;background:var(--dot);width:7px;height:7px;flex:none}
+.shell {width:min(1320px,94%);margin:auto}
+.top,.jump {position:sticky;background:color-mix(in oklab,var(--pg) 96%,transparent);backdrop-filter:blur(14px);z-index:5;border-bottom:1px solid var(--line)}
+.top {top:0}
+.top .shell {height:66px;display:grid;grid-template-columns:1fr auto 1fr;align-items:center}
+.top .brand {font-size:22px;justify-self:start}
+.options {gap:4px}
+.options button,.options a,.segment button {font-size:14px;font-weight:500;padding:9px 16px;color:var(--pl)}
+.options button[aria-pressed=true],.options button[aria-pressed=true]:hover,.primary,.primary:not(:disabled):hover {background:var(--ink);color:var(--pg)}
+.segment {display:flex;align-items:center;border-radius:999px;border:1px solid var(--line);padding:3px;justify-self:end}
+.segment button {font-size:13px;padding:6px 12px}
+.segment [aria-pressed=true] {background:var(--scr);color:var(--ink);box-shadow:var(--lift)}
+.jump {top:67px;z-index:4;border-top:1px solid var(--line)}
+.jump .shell {min-height:49px;gap:22px}
+.jump .links {gap:23px}
+.jump a {font-size:13.5px;color:var(--pl);position:relative;padding:14px 0;white-space:nowrap}
+.jump a:hover,.jump a.on {color:var(--ink)}
+.jump a.on:after {content:"";height:2px;background:var(--dot);position:absolute;inset:auto 0 -1px}
+.jump strong {letter-spacing:-.02em}
+.intro {padding:34px 0 26px;display:flex;align-items:center;gap:32px}
+.intro p {font-size:16px;max-width:72ch}
+.intro h1 {flex:none}
+.intro p {max-width:62ch}
+.palette-dots {display:flex;align-items:center;margin-left:auto;padding-right:6px}
+.palette-dots i {width:30px;aspect-ratio:1;border:2px solid var(--pg);border-radius:100%;margin-right:-6px}
+.palette-dots i:nth-child(1) {background:var(--external)}
+.palette-dots i:nth-child(2) {background:var(--block)}
+.palette-dots i:nth-child(3) {background:var(--ghost);outline:1px dashed var(--ghostInk);outline-offset:-3px}
+.palette-dots i:last-child {background:var(--shieldInk)}
+.stage {margin-bottom:65px}
+.caption {display:grid;grid-template-columns:1fr 1.45fr;align-items:end;gap:25px;margin-bottom:21px}
+.caption p {font-size:15.5px}
+.frame {border-radius:17px;background:var(--desk);border:1px solid color-mix(in oklab,var(--line) 67%,transparent);padding:clamp(12px,2vw,25px)}
+.window {background:var(--pg);box-shadow:0 1px 3px #1d160f10,0 12px 22px -16px #1d160f45;border-radius:10px;overflow:hidden;border:1px solid var(--line);font-size:14px}
+.chrome {display:grid;grid-template-columns:1fr auto 1fr;align-items:center;min-height:35px;padding:0 15px;background:var(--scr);border-bottom:1px solid var(--line);font-size:12px;color:var(--mut)}
+.lights {display:flex;gap:6px}
+.lights i {width:9px;height:9px;border-radius:50%;background:var(--line)}
+.chrome .i {justify-self:end}
+figcaption {display:flex;gap:10px;align-items:baseline;padding:13px 2px 0;font-size:14px}
+figcaption .i {transform:translateY(3px)}
+.pill {border:1px solid var(--line);border-radius:999px;padding:8px 14px;background:var(--scr);font-weight:500;font-size:13px;white-space:nowrap}
+.pill:not(:disabled):hover {border-color:var(--mut)}
+.primary {border-color:var(--ink);background:var(--ink);color:var(--pg)}
+.flat {border-color:transparent;background:transparent}
+button.active,.active {color:var(--shieldInk);background:var(--shield);border-color:transparent}
+kbd {font:12px ui-monospace,monospace}
+.planner {padding:26px;min-width:0}
+.planner h4,.settings h4 {font-size:22px;font-weight:600}
+.weekhead {margin-bottom:18px}
+.weekhead .label {margin-top:3px}
+.legend {display:flex;gap:16px;align-items:center;color:var(--pl);font-size:12px;flex-wrap:wrap}
+.legend span {display:flex;align-items:center;gap:6px}
+.legend i {width:13px;height:12px;border-radius:4px;border:1px solid currentColor}
+.external {background:var(--external);color:var(--externalInk)}
+.block {background:var(--block);color:var(--blockInk)}
+.ghost {background:var(--ghost);color:var(--ghostInk);border:1px dashed var(--ghostInk)}
+.legend .ghost {border-style:dashed}
+.days {display:grid;grid-template-columns:repeat(7,minmax(0,1fr))}
+.weekpane {display:flex;margin:14px 0;--step:64px}
+.weekscroll {overflow-x:auto;scrollbar-width:thin;flex:1;min-width:0}
+.axis {flex:none;position:relative}
+.axis.gridAxis {width:44px;margin-top:47px}
+.axis.rowAxis {width:78px;margin-top:28px}
+.rowAxis .day {height:68px;display:flex;align-items:center;gap:4px;font-size:13px;color:var(--pl)}
+.gridweek {min-width:728px}
+.days .day {text-align:center;font-size:13px;padding:10px 0;color:var(--pl)}
+.num {display:inline-grid;place-items:center;min-width:26px;height:26px;font-weight:550}
+.today .num {background:var(--dot);border-radius:100%;color:#fffaf5}
+.timeline {position:relative;background:var(--scr);border:1px solid var(--line);border-radius:10px;--step:64px}
+.gridweek .timeline {height:calc(var(--step) * 8 + 2px);background-image:repeating-linear-gradient(to bottom,transparent 0 calc(var(--step) - 1px),var(--line) calc(var(--step) - 1px) var(--step))}
+.hour {position:absolute;font-size:11.5px;color:var(--pl);font-variant-numeric:tabular-nums}
+.gridAxis .hour {top:calc(var(--hour) * var(--step));left:0;width:36px;text-align:right;transform:translateY(-50%)}
+.lane {position:relative;min-width:0}
+.gridweek .lane+.lane {border-left:1px solid var(--line)}
+.lane.today {background:color-mix(in oklab,var(--dot) 3%,transparent)}
+.event {border-radius:9px;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left;gap:3px;padding:6px 8px;font-size:12.5px;letter-spacing:-.01em;font-weight:550;line-height:1.27;overflow:hidden}
+.event span {display:flex;align-items:center;gap:4px;max-width:100%}
+.event .i {width:14px;height:14px}
+.event time {font-size:11.5px;font-weight:400}
+.timeline .event {position:absolute}
+.gridweek .event {padding-inline:5px;top:calc(var(--at) * var(--step) + 3px);height:calc(var(--len) * var(--step) - 6px);left:3px;right:3px}
+.event.block {border:1px solid color-mix(in oklab,var(--blockInk) 28%,transparent)}
+.event.block:hover,.event.ghost:hover {color:inherit;outline:1px solid currentColor;outline-offset:1px}
+.event.ghost,.dragHandle {cursor:grab}
+.needle {position:absolute;top:calc(1.5 * var(--step));left:0;right:0;border-top:1px solid var(--dot)}
+.needle:before {content:"";background:var(--dot);height:7px;width:7px;position:absolute;top:-4px;left:-3px;border-radius:50%}
+.assist {display:flex;gap:13px;align-items:center;padding:14px 16px;border-radius:10px;background:var(--ghost);color:var(--ghostInk);border:1px dashed var(--ghostInk);flex-wrap:wrap}
+.assist .grow {min-width:180px}
+.assist small {display:block;color:inherit;font-size:12.5px;margin-top:3px}
+.assist .flex {gap:5px}
+.assist .pill {padding:7px 12px}
+.assist .primary {background:var(--ghostInk);border-color:transparent;color:var(--ghost)}
+.assist .primary:hover {filter:brightness(1.08)}
+.assist .flat:hover {color:var(--ink)}
+.assist select {background:var(--scr);border:1px solid var(--line);border-radius:10px;padding:6px;color:var(--ink);max-width:100%}
+.assist.quiet {background:var(--scr);color:var(--pl);border:1px solid var(--line)}
+.drop .lane,.drop .dateBox {outline:1px dashed var(--ghostInk);outline-offset:-2px}
+.drop .over {background:var(--ghost)}
+.hweek {min-width:816px;padding-top:27px}
+.hweek .timeline {background-image:repeating-linear-gradient(to right,transparent 0 calc(12.5% - 1px),var(--line) calc(12.5% - 1px) 12.5%)}
+.hweek .hour {top:-24px;left:calc(var(--hour) * 100% / 8)}
+.hweek .lane {height:68px}
+.hweek .lane+.lane {border-top:1px solid var(--line)}
+
+.hweek .event {padding-inline:5px;left:calc(var(--at) * 100% / 8 + 3px);width:calc(var(--len) * 100% / 8 - 6px);top:3px;bottom:3px}
+.hweek .needle {left:18.75%;top:0;bottom:0;right:auto;border-top:0;border-left:1px solid var(--dot)}
+.hweek .needle:before {left:-4px}
+.bar,.note {background:var(--scr);border:1px solid var(--line);box-shadow:var(--lift);border-radius:10px}
+textarea,input {background:none;border:0;outline:0;caret-color:var(--dot);width:100%;min-width:0}
+textarea:focus-visible,input:focus-visible {outline:none}
+.bar:focus-within,.note:focus-visible {border-color:var(--mut)}
+textarea {resize:vertical}
+::placeholder {color:var(--ph);opacity:1}
+.keep {gap:12px;padding:11px 21px;background:var(--dot);color:#fffaf5;font-weight:600;font-size:15px}
+.keep:not(:disabled):hover {color:white;filter:brightness(1.06)}
+.keep:disabled {background:none;box-shadow:inset 0 0 0 1px var(--line);color:var(--mut);font-weight:500}
+/* Focus session */
+.sitting {padding:23px 32px 30px}
+.sessiontop {padding-bottom:18px;border-bottom:1px solid var(--line)}
+.sessiontop .flex,.sessiontop {flex-wrap:wrap}
+.sessiontop .label {font-size:14px}
+.sessionBody {margin:34px auto 0;max-width:608px}
+.thought {font-size:clamp(27px,3vw,38px);letter-spacing:-.024em;line-height:1.3;font-weight:400;text-wrap:pretty;max-width:26ch;margin-bottom:22px}
+.timer {font-size:19px;font-weight:450;font-variant-numeric:tabular-nums;letter-spacing:-.025em}
+.note {padding:14px 16px;line-height:1.6;font-size:15px;box-shadow:none;margin-top:9px;min-height:93px}
+.related {margin:20px 0}
+.related .label {margin-bottom:8px}
+.related details {border-top:1px solid var(--line)}
+.related summary {display:flex;align-items:center;justify-content:space-between;cursor:pointer;gap:12px;font-size:15px;padding:13px 0}
+.related summary::-webkit-details-marker {display:none}
+.related details[open] .i {transform:rotate(90deg)}
+.related p {font-size:14px;margin-bottom:15px}
+.bar {display:flex;align-items:center;gap:10px;padding:8px 10px 8px 16px;margin:29px auto 0;font-size:15px}
+.bar .keep {font-size:14px;padding:9px 17px}
+.bar .i {color:var(--pl)}
+.bar small {color:var(--accent)}
+.split {display:grid;grid-template-columns:240px minmax(0,608px);justify-content:center;align-items:start;gap:5%;max-width:1000px}
+.dial {text-align:center;padding-top:4px}
+.face {aspect-ratio:1;width:min(200px,100%);margin:0 auto 18px;position:relative;display:grid;place-items:center}
+.face svg {position:absolute;inset:0;width:100%;height:100%}
+.face .timer {font-size:42px;letter-spacing:-.05em}
+.dial small {display:block;margin-top:13px}
+.linked {display:grid;grid-template-columns:minmax(0,1.65fr) minmax(220px,1fr);max-width:980px;gap:22px 6%}
+.linked .related {margin:0;padding-left:25px;border-left:1px solid var(--line)}
+.linked .bar {grid-column:1/-1;width:100%;margin-top:10px}
+.progress {height:3px;background:var(--line);margin-top:-2px}
+.progress i {display:block;height:100%;background:var(--dot);width:29.55%}
+.end {background:var(--scr);border:1px solid var(--line);border-radius:10px;padding:20px;margin:24px 0}
+.end p {margin:5px 0 15px}
+.sitting:has(.end:not([hidden])) .dot {display:none}
+[hidden] {display:none!important}
+/* Device study. Each surface reads from the same sample session. */
+.devices {display:grid;grid-template-columns:minmax(260px,1fr) minmax(0,1.85fr);gap:24px}
+.settings {align-self:stretch;background:var(--pg);padding:26px;border-radius:10px;font-size:14px}
+.settings h4 {margin-bottom:7px}
+.settings>p {margin-bottom:20px}
+.context {display:flex;align-items:center;gap:10px;padding:12px;margin-bottom:15px;border-radius:10px}
+.context .timer {font-size:23px}
+.pref {border-top:1px solid var(--line);padding:17px 0}
+.pref small {display:block;margin-top:3px}
+.pref .i {font-size:17px}
+.toggle {width:36px;height:22px;padding:3px;background:var(--line);justify-content:flex-start;flex:none}
+.toggle[aria-pressed=true] {background:var(--switch);justify-content:flex-end}
+.toggle:before {content:"";border-radius:100%;width:16px;height:16px;background:var(--scr)}
+.mac {position:relative;min-height:412px;border-radius:10px;overflow:hidden;background:var(--block);display:grid;grid-template-columns:minmax(0,1fr) 190px;gap:18px;align-items:center;padding:60px 22px 23px;color:var(--blockInk)}
+.wall {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.menubar {position:absolute;left:0;right:0;top:0;background:color-mix(in oklab,var(--scr) 80%,transparent);height:33px;padding:0 18px;display:flex;gap:14px;align-items:center;color:var(--ink);font-size:12px}
+.menubar .timer {font-size:13px}
+.quick {position:relative;min-width:0;color:var(--ink);padding-bottom:16px}
+.quick .bar {margin:12px 0;box-shadow:0 14px 30px -12px #17130e4a;padding:12px;gap:6px}
+.quick .bar .keep {font-size:13px;padding:8px 12px}
+.quick .label {justify-content:center;font-size:13px;color:var(--blockInk)}
+.quick kbd {border-radius:6px;padding:3px 6px;border:1px solid currentColor}
+.phone {position:relative;border:6px solid #201f1c;border-radius:32px;background:var(--pg);width:190px;height:346px;box-shadow:0 0 0 1px #7b7974,0 14px 32px -10px #16151450;display:flex;flex-direction:column;text-align:center;align-items:center;justify-content:center;padding:16px;color:var(--ink)}
+.phone:before {content:"";position:absolute;top:8px;width:56px;height:15px;border-radius:999px;background:#101010}
+.phone:after {content:"";position:absolute;bottom:6px;width:58px;height:3px;border-radius:99px;background:var(--ink)}
+.status {position:absolute;inset:9px 12px auto;font-size:10px}
+.phone .seal {display:grid;place-items:center;border-radius:50%;width:52px;height:52px;font-size:23px;margin-bottom:14px}
+.phone strong {font-size:17px;letter-spacing:-.025em;line-height:1.25;margin-bottom:8px}
+.phone small {font-size:12px}
+.phone .bar {width:100%;margin-top:24px;gap:3px;padding:5px;font-size:11px}
+.phone .bar .keep {font-size:11px;padding:6px 8px}
+.phone .bar .i,.phone .bar kbd {display:none}
+/* Decision notes */
+.guide {margin:65px auto;border-top:1px solid var(--line);padding-top:32px}
+.guide h2 {margin-bottom:16px}
+.guide>p {max-width:74ch}
+.palette {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:27px;margin:30px 0}
+.palette p {font-size:14px;margin-top:15px}
+.sample {display:flex;align-items:center;gap:10px;margin-top:12px;font-size:12px;line-height:1.6}
+.swatch {display:grid;place-items:center;background:var(--bg);color:var(--fg);width:46px;height:46px;border-radius:10px;font-size:17px;font-weight:550;flex:none}
+.sample small {font-size:12px}
+.trade {display:grid;grid-template-columns:1fr 1fr;gap:40px;padding:24px 0;border-block:1px solid var(--line)}
+.trade p {font-size:15px;margin-top:7px}
+.tablewrap {overflow:auto;margin-top:26px}
+table {border-collapse:collapse;table-layout:fixed;min-width:735px;width:100%;text-align:left;font-size:15px}
+td,th {vertical-align:top;border-bottom:1px solid var(--line);padding:17px 20px;color:var(--pl)}
+th {font-weight:550;color:var(--ink)}
+th:first-child {width:18%;padding-left:0}
+td:nth-child(2),th:nth-child(2) {background:var(--scr)}
+th button {font-size:18px}
+.recommend {display:flex;gap:14px;align-items:baseline;margin:26px 0}
+.recommend .dot {transform:translateY(-2px)}
+.recommend p {max-width:79ch;color:var(--pt)}
+.voice {display:grid;grid-template-columns:1fr 1fr;gap:0 45px;margin:25px 0}
+.voice section {padding:20px 0;border-top:1px solid var(--line)}
+.voice p {font-size:15px;margin-top:6px}
+footer {padding:26px 0 40px;border-top:1px solid var(--line);font-size:14px;color:var(--pl)}
+/* Week is the default destination. The collection never occupies a permanent rail. */
+.appNav {padding:14px 24px;background:var(--rail);border-bottom:1px solid var(--line)}
+.appNav .brand {margin-right:15px}
+.appNav .pill {padding:8px 12px}
+.appNav .current {background:var(--scr);box-shadow:var(--lift)}
+.appNav .timer {font-size:14px;font-weight:550}
+.appNav .live .pill {gap:10px}
+#quickBar {padding:16px;background:var(--rail);border-bottom:1px solid var(--line)}
+#quickBar .bar {max-width:570px;margin:0 auto}
+#week .frame {padding:14px}
+#planner .event b {font-weight:550;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#planner .event span {width:100%}
+.event.block:hover {color:var(--blockInk)}
+.event.ghost:hover {color:var(--ghostInk)}
+.lanesPlan {display:grid;grid-template-columns:minmax(0,1fr) 284px;align-items:stretch;gap:20px}
+.coach {padding:20px 16px;background:var(--rail);border-radius:10px}
+.coach h4 {font-size:17px}
+.coach p {margin:9px 0 23px}
+.coach label,.inspect label {font-size:13px;color:var(--pl);display:block}
+.coach select {padding:8px;border-radius:10px;border:1px solid var(--line);background:var(--scr);color:var(--ink);width:100%;margin:7px 0}
+.coach .assist {margin:15px 0;padding:14px;align-items:start}
+.coach .assist .i,.dailyTools .assist>.i {display:none}
+.coach .assist .flex,.dailyTools .assist .flex {flex-wrap:wrap}
+.coach .assist .pill {padding:7px 10px}
+.coach>.pill {width:100%;margin-top:6px}
+.planner .weekhead>.flex {gap:24px}
+.strip {gap:6px;margin-bottom:26px}
+.dateBox {background:var(--scr);border:1px solid var(--line);display:block;border-radius:10px;padding:10px 12px 17px}
+.dateBox[aria-pressed=true] {border-color:var(--blockInk);box-shadow:inset 0 0 0 1px var(--blockInk);background:var(--block)}
+.strip .day {padding-top:0;font-weight:500}
+.busy {height:10px;display:block;position:relative;border-radius:3px;background:var(--pg);overflow:hidden}
+.busy i {position:absolute;height:100%;top:0;border-radius:2px}
+.busy .external {background:var(--mut);opacity:.5}
+.busy .block {background:var(--blockInk)}
+.daily {display:grid;grid-template-columns:1.5fr 1fr;gap:36px}
+.schedule h4 {font-size:18px}
+.schedule .between {margin-bottom:18px}
+.agendaItem {display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)}
+.agendaItem>time {font-size:13px;color:var(--pl)}
+.agendaItem .event {padding:14px 18px;font-size:15px;gap:5px}
+.agendaItem .event time {font-size:13px}
+.dailyTools {display:grid;align-content:start;gap:16px;min-width:0}
+#current {background:var(--scr);border:1px solid var(--line);border-radius:10px;padding:24px;box-shadow:var(--lift)}
+#current h3 {margin-top:10px;font-weight:500}
+#current .timer {display:block;font-size:50px;letter-spacing:-.05em;margin:0 0 15px}
+#current .flex {margin-top:12px}
+.libraryBody {display:grid;grid-template-columns:minmax(0,1fr) minmax(305px,32%)}
+.browseLeft,.inspect {padding:28px;min-width:0}
+.browseLeft h4 {font-size:22px;margin-bottom:3px}
+.browseLeft p {font-size:14px;margin-bottom:15px}
+.inspect {border-left:1px solid var(--line);background:var(--rail)}
+.inspect h3 {font-size:24px;line-height:1.32;font-weight:450;margin:18px 0 22px}
+.inspect .note {margin-bottom:20px}
+.inspect .pill {margin-bottom:6px}
+.graph {height:410px;position:relative;background:radial-gradient(circle at center,var(--line) .75px,transparent .95px) 0 0 / 18px 18px;border-radius:10px;margin:0 12px}
+.graph svg {width:100%;height:100%;stroke:color-mix(in oklab,var(--line) 65%,var(--pl));fill:none;stroke-width:1.3}
+.graph .near {stroke:var(--blockInk);stroke-width:1.7}
+.node {display:grid;justify-items:center;position:absolute;transform:translate(-50%,-8px);gap:5px;white-space:nowrap}
+.node i {background:var(--scr);width:16px;height:16px;border:2px solid var(--blockInk);border-radius:100%;box-shadow:0 0 0 4px var(--pg)}
+.node span {background:var(--pg);padding:3px 7px;font-size:14px;color:var(--ink);border-radius:8px}
+.node[aria-pressed=true] i {background:var(--dot);border-color:var(--pg);box-shadow:0 0 0 2px var(--dot)}
+.node[aria-pressed=true] span,.node:hover span {background:var(--block);color:var(--blockInk);font-weight:550}
+.taskList {max-height:410px;overflow:auto}
+.taskRow {width:100%;text-align:left;border-radius:10px;padding:15px;gap:20px;border-bottom:1px solid var(--line)}
+.taskRow[aria-pressed=true],.taskRow:hover {background:var(--block);color:var(--blockInk)}
+.taskRow .grow {font-size:15px;line-height:1.45}
+.taskRow .grow,.thought,.inspect h3,.context,.assist strong,#current h3 {overflow-wrap:anywhere;white-space:pre-wrap}
+.assist strong {display:block}
+.live button {max-width:100%;white-space:normal}
+.chipName {max-width:13ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+@media(max-width:1160px){
+  .lanesPlan {grid-template-columns:1fr;gap:8px}
+  .lanesPlan .weekpane {min-width:0}
+  .coach {grid-row:1;display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px}
+  .coach p,.coach label,.coach>.pill {display:none}
+  .coach select {width:auto;margin:0}
+  .coach .assist {margin:0;flex:1;align-items:center}
+  .intro {gap:24px}
+  .intro p {font-size:15px}
+  .appNav .flex {gap:3px}
+  .appNav {padding:12px 16px}
+  .appNav .brand {margin-right:5px}
+}
+@media(max-width:900px){
+  .intro h1 {flex:0 1 auto}
+  .daily {gap:18px;grid-template-columns:1fr 1fr}
+  .libraryBody {grid-template-columns:1fr}
+  .inspect {border-top:1px solid var(--line);border-left:none}
+  .inspect h3 {font-size:20px}
+  .inspect .note {min-height:74px;height:82px}
+  .appNav .pill {padding:7px 9px}
+  .graph {height:350px}
+  .planner .weekhead>.flex {gap:10px}
+  .lanesPlan {grid-template-columns:minmax(0,1fr)}
+}
+@media(max-width:740px){
+  #week .frame {padding:5px}
+  .appNav {padding:11px 9px}
+  .appNav .flex {width:100%;justify-content:space-between;gap:2px}
+  .appNav .pill {padding:7px 8px;font-size:12.5px}
+  .appNav .brand {font-size:15px}
+  .appNav .timer {font-size:12px}
+  .appNav .live .pill {gap:6px}
+  .chipName {max-width:10ch}
+  .appNav .flat .i,.appNav .current .i {display:none}
+  .appNav>.flex:empty {display:none}
+  .daily {display:flex;flex-direction:column}
+  .dailyTools {order:-1;gap:10px}
+  #current {padding:16px}
+  #current h3 {font-size:21px}
+  #current .timer {font-size:36px;margin:0}
+  .strip {gap:3px;margin-bottom:14px}
+  .strip .day {font-size:11px;display:grid;justify-items:center;gap:3px}
+  .dateBox {min-width:0;padding:8px 3px}
+  .busy {height:6px}
+  .browseLeft,.inspect {padding:16px}
+  .graph {margin:0 3px;height:325px}
+  .node span {font-size:11.5px;padding:3px}
+  .coach .assist {flex-basis:100%}
+  .taskRow {gap:8px;padding:12px 8px}
+  .taskRow .grow {font-size:14px}
+  .taskRow small {font-size:12px}
+  .planner .weekhead>.flex {justify-content:space-between;flex:1 1 100%}
+  .intro h1 {font-size:33px}
+  .assist .grow {min-width:120px}
+  .agendaItem {grid-template-columns:58px minmax(0,1fr)}
+}
+@media(max-width:390px){
+  .appNav .brand {display:none}
+  .appNav .live .i,.appNav .live .dot {display:none}
+  .node span {font-size:11px}
+  .agendaItem .event {padding:11px}
+  .appNav .live {max-width:58%}
+}
+@media(max-width:1100px){
+  .mac {grid-template-columns:1fr 174px;padding-inline:14px;gap:12px}
+  .phone {width:174px}
+  .quick .bar>.i,.quick .keep kbd {display:none}
+  .palette {grid-template-columns:1fr 1fr}
+}
+@media(max-width:900px){
+  .top .shell {display:flex;justify-content:space-between}
+  .top .options button,.top .options a {padding:9px 11px}
+  .top .segment .i,.jump strong {display:none}
+  .jump .shell {justify-content:center}
+  .intro {gap:20px}
+  .intro p {font-size:15px}
+  .palette-dots {display:none}
+  .devices {grid-template-columns:1fr}
+  .mac {grid-template-columns:1fr 190px;padding-inline:35px;gap:30px}
+  .phone {width:190px}
+  .split {grid-template-columns:165px minmax(0,1fr)}
+  .face .timer {font-size:35px}
+}
+@media(max-width:740px){
+  :root {--offset:154px}
+  .shell {width:93%}
+  .top .shell {height:95px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:48px 44px}
+  .top .brand {font-size:19px}
+  .top .options {grid-row:2;grid-column:1/3;justify-content:space-between;gap:0}
+  .top .options button,.top .options a {font-size:13px;padding:9px 10px;gap:4px}
+  .top .segment button {padding:4px 11px}
+  .jump {top:96px}
+  .jump .shell {min-height:43px}
+  .jump .links {gap:18px;overflow:auto;scrollbar-width:none;width:100%;justify-content:space-between}
+  .jump a {font-size:13px;padding:12px 0}
+  .jump a.on:after {bottom:0}
+  .intro,.caption {display:block;padding-inline:3px}
+  .intro {padding-block:22px 18px}
+  .intro p,.caption p {margin-top:10px;font-size:14.5px}
+  .frame {border-radius:12px;padding:6px}
+  .chrome {min-height:30px}
+  .planner,.sitting,.settings {padding:16px}
+  .gridweek .event {font-size:12px}
+  .rowAxis .day {font-size:12px;gap:1px}
+  .axis.rowAxis {width:59px}
+  .weekhead {gap:9px;align-items:start}
+  .weekhead .label {font-size:12px}
+  .weekhead h4 {font-size:19px}
+  .weekhead .pill {font-size:12px;padding:8px 10px}
+  .assist {padding:12px;gap:9px}
+  .assist>.i {display:none}
+  .assist .pill {font-size:13px;padding:8px 11px}
+  .stage {margin-bottom:45px}
+  .keep kbd {display:none}
+  .split,.linked {display:block}
+  .linked .related {padding:0;border:0;margin-top:20px}
+  .linked .bar {margin-top:20px}
+  .dial {margin-bottom:26px}
+  .face {width:145px;margin-bottom:8px}
+  .sessionBody {margin-top:23px}
+  .sessiontop .pill {font-size:12px;padding:8px 10px}
+  .sessiontop .flex {gap:7px}
+  .sessiontop {gap:14px}
+  .bar {padding:8px;gap:7px}
+  .bar input {font-size:14px;padding:0}
+  .bar .keep {padding:9px 12px}
+  .devices {gap:8px}
+  .mac {display:flex;flex-direction:column;gap:8px;padding:58px 18px 25px}
+  .quick {width:min(100%,360px)}
+  .menubar {gap:9px}
+  .menubar>.optional {display:none}
+  .palette,.trade,.voice {grid-template-columns:1fr;gap:0}
+  .palette article {padding:18px 0;border-top:1px solid var(--line)}
+  .samples {display:flex;gap:20px;flex-wrap:wrap}
+  .sample {gap:7px}
+  .swatch {width:38px;height:38px}
+  .trade {gap:16px}
+  .guide {margin:42px auto;padding-top:25px}
+  .guide>p {font-size:15px}
+  footer {align-items:start!important}
+}
+@media(max-width:480px){
+  .top .options .i,.jump .links a:last-child {display:none}
+  .top .options button,.top .options a {padding:8px}
+  .jump .links {gap:12px}
+  .assist .flex {flex-wrap:wrap}
+  .legend {gap:10px}
+  .samples {gap:10px}
+  .sample {font-size:11px}
+  .sample small {font-size:11px}
+}
+@media(prefers-reduced-motion:no-preference){
+  button,a {transition:color .15s,background-color .15s}
+  .end:not([hidden]) {animation:appear .32s ease-out}
+  @keyframes appear {from{opacity:0;transform:translateY(5px)}}
+}
+</style>
+</head>
+<body>
+<header class="top">
+  <div class="shell">
+    <a class="brand" href="#top" aria-label="drft, back to top"></a>
+    <nav class="options flex" aria-label="Design options"></nav>
+    <div class="segment" role="group" aria-label="Appearance"></div>
+  </div>
+</header>
+<main id="top">
+  <nav class="jump" aria-label="Jump to a screen">
+    <div class="shell between">
+      <strong id="trail"></strong>
+      <div class="links flex">
+        <a href="#week">Week</a><a href="#focus">Focus</a><a href="#library">Collection</a><a href="#shield">Shield</a><a href="#colors">Palette</a><a href="#voice">Voice</a>
+      </div>
+    </div>
+  </nav>
+  <div class="shell">
+    <div id="study"></div>
+    <section class="guide" id="compare">
+      <h2>Choosing a weekly workspace</h2>
+      <div class="tablewrap" tabindex="0" role="region" aria-label="Three directions compared">
+        <table>
+          <thead><tr><th>Decision</th><th><button data-option="0">Overview ↗</button></th><th><button data-option="1">Lanes ↗</button></th><th><button data-option="2">Today ↗</button></th></tr></thead>
+          <tbody>
+            <tr><th>First view</th><td>Seven day columns. Compare openings at the same hour.</td><td>Seven horizontal days. Compare long gaps and review a plan.</td><td>Week strip, selected day and live focus panel.</td></tr>
+            <tr><th>AI planning</th><td>One inline proposal above the grid.</td><td>A dedicated panel with morning or afternoon preferences.</td><td>Choose a day and find a gap in its agenda.</td></tr>
+            <tr><th>Focus</th><td>A timer in the header opens a quiet writing view.</td><td>A large dial replaces the planning panel.</td><td>The current task stays in view while browsing other days.</td></tr>
+            <tr><th>Collection</th><td>Choose a task from the list or map.</td><td>Pull connected ideas straight into the assistant.</td><td>Pick an idea for the selected day. Review its notes in focus.</td></tr>
+            <tr><th>Best fit</th><td>Sage and pine. A familiar desktop calendar with a narrow-screen scroll.</td><td>Blue and amber. Best on wide screens with busy meeting schedules.</td><td>Plum and rosewood. Strongest on phones, less precise for comparing days.</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="recommend"><span class="dot"></span><p><strong>Start with Overview on desktop and Today on phones.</strong> Keep the same scheduled blocks, active timer and collection across both. Use the extra width on a laptop to show competing commitments. On a phone, give that space to the current task and the next opening.</p></div>
+    </section>
+    <section id="voice" class="guide">
+      <h2>Planning without pressure</h2>
+      <div class="voice">
+        <section><h4>“Plan my week” · “Keep” · “Dismiss”</h4><p>Draft around synced meetings. Show why each task fits. Recheck availability before reserving time. Dismissing a suggestion leaves the task in your collection.</p></section>
+        <section><h4>“Focus” · “End session”</h4><p>Open a scheduled block to start. A late start carries no warning and a missed block stays neutral. Stopping releases the shield and leaves notes in place.</p></section>
+        <section><h4>“Quick add” · “Kept”</h4><p>One field across iPhone, web and the desktop shortcut. Queue offline, keep the original words and return to the current task. Scheduling can wait.</p></section>
+        <section><h4>“Connections” · “Find time”</h4><p>Offer links in the background. Show the original idea and its notes on request. Only bring a task into the calendar when someone chooses it.</p></section>
+        <section><h4>“Shield on” · “Waiting for iPhone”</h4><p>Ask for permissions in Settings. Count only devices that confirm protection. Block the selected apps and websites and let people switch off either device.</p></section>
+        <section><h4>“Time’s up” · “Stay 10 more minutes”</h4><p>Each device releases its shield locally at the end, even offline. An extension is a choice. Keep the way back to the week visible.</p></section>
+      </div>
+    </section>
+    <footer class="between"><span>Interactive study · Calendar, AI and device states are simulated. Reload to clear your edits.</span><a href="#top" class="link">Back to top ↑</a></footer>
+  </div>
+</main>
+<noscript>This interactive study needs JavaScript to display its three designs.</noscript>
+<script>
+const $ = (query, root=document) => root.querySelector(query);
+const $$ = (query, root=document) => Array.from(root.querySelectorAll(query));
+const paths = {
+  sun:'M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5M17 12a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
+  moon:'M21 14A9.5 9.5 0 0 1 10 3 9.5 9.5 0 1 0 21 14Z',
+  book:'M5 21V4q0-1 1-1h12q1 0 1 1v17l-7-4Z',
+  pencil:'M3 21h18M5 17v-4L16 2l4 4L9 17ZM13 5l4 4',
+  find:'M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0ZM16 16l5 5',
+  back:'M9 5l-6 6 6 6M3 11h10q8 0 8 9',
+  left:'M21 12H3m7-7-7 7 7 7',
+  right:'M9 5l7 7-7 7',
+  shield:'M4 4q8 0 8-2 0 2 8 2v6q0 8-8 12-8-4-8-12ZM8 12l3 3 5-6',
+  cal:'M4 5h16q1 0 1 1v14q0 1-1 1H4q-1 0-1-1V6q0-1 1-1ZM7 3v4m10-4v4M3 10h18M8 14v3m4-3v3',
+  margin:'M3 4h18v16H3ZM9 4v16M13 9h5m-5 4h3',
+  daybook:'M3 5h18M3 12h18M3 19h18M8 3v4m7 3v4m-4 3v4',
+  thread:'M9 6a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM21 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM9 19a3 3 0 1 1-6 0 3 3 0 1 1 6 0ZM9 7l6 4m0 2-6 5',
+  gear:'M8 4l2 1 2-3 2 3 3-1 1 3 3 2-1 3 1 3-3 2-1 3-3-1-2 3-2-3-3 1-1-3-3-2 1-3-1-3 3-2 1-3ZM15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0',
+  spark:'M10 4q1 8 8 9-7 1-8 9-1-8-8-9 7-1 8-9ZM19 2v6m-3-3h6',
+  play:'M6 4v16l14-8Z',pause:'M8 5v14m8-14v14',
+  drag:'M9 5h.2M15 5h.2M9 12h.2M15 12h.2M9 19h.2M15 19h.2',
+  screen:'M2 4h20v13H2ZM8 21h8m-4-4v4',
+  phone:'M7 2h10q2 0 2 2v16q0 2-2 2H7q-2 0-2-2V4q0-2 2-2ZM11 18h2',
+  wifi:'M2 8q10-9 20 0M5 12q7-7 14 0M9 16q3-3 6 0M12 20h.1',
+  battery:'M2 7h17v10H2Zm20 3v4M5 10h11v4H5Z',
+  link:'M9 15l6-6M8 11 5 14a4 4 0 0 0 5 6l4-4m-4-8 4-4a4 4 0 0 1 6 6l-3 3',
+  arrow:'M5 19 19 5M6 5h13v13',
+  compare:'M3 5h18v14H3ZM12 5v14',
+  clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0ZM12 6v6l4 2',
+  check:'M4 12l5 5L20 6',
+  plus:'M4 12h16M12 4v16',
+  cursor:'M5 3l14 11-7 1-3 6Z'
+};
+const icon = name => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]}" ${name==='drag'?'style="stroke-width:3"':''}/></svg>`;
+const mark = '<svg viewBox="0 0 20 26" aria-hidden="true"><circle cx="6" cy="20" r="6" fill="var(--dot)"/><rect x="16" width="4" height="26" rx="1.5" fill="currentColor"/></svg>drft';
+const brand = `<span class="brand">${mark}</span>`;
+const button = (action, label, cls='pill') => `<button type="button" class="${cls}" data-act="${action}">${label}</button>`;
+const concepts = [
+  {
+    name:'Overview', glyph:'margin', tone:'Sage and pine', door:'One calendar for the whole week',
+    title:'The week at a glance',
+    thesis:'Plan directly on a full-width calendar. The assistant offers one opening at a time. Your active task and timer stay in the header.',
+    week:'Quick add sends a task straight to Collection. From there, choose Find time to bring it into the week.',
+    library:'Collection and Connections share a secondary view. Choose a task from the list or a node on the map to bring it back to Week.',
+    focus:'The calendar gives way to one task. The timer and shield stay at the edge, with notes and related ideas underneath the task.',
+    shield:'Choose a rule once in Settings. Starting any scheduled task applies it to the devices you enabled.',
+    rule:'During any focus session', gain:'The entire week is legible from the first screen. A compact suggestion leaves most of the space to appointments and focused work.',
+    cost:'Comparing widely separated days takes horizontal scrolling on a phone. Reviewing multiple proposals one at a time can feel repetitive.',
+    rationale:['Warm gray lets busy time recede. A calendar icon identifies the source.','A solid sage edge marks time you chose. Deep green keeps titles legible on pale leaves.','A dashed olive edge holds the shape of a block while the lighter fill leaves it tentative.','Pine has the strongest green contrast. The checked shield names the state even without color.'],
+    colors:[
+      ['#edeae4','#57534c','#34322f','#d2cdc3'],
+      ['#d8e7da','#284f3c','#273e33','#bde1ca'],
+      ['#f0f3e7','#516039','#2c3325','#c5d5a9'],
+      ['#d3e6db','#204c3d','#203f35','#c0ebd6']
+    ]
+  },
+  {
+    name:'Lanes', glyph:'daybook', tone:'Ink blue and amber', door:'Plan with an assistant',
+    title:'Find a longer stretch',
+    thesis:'Scan each day from left to right. Give the assistant a preferred time of day and review its proposal alongside your meetings.',
+    week:'Try a morning or afternoon preference. The assistant moves the draft to an available hour and leaves scheduled tasks alone.',
+    library:'Open Connections from the assistant. Send a related idea back to the panel to check it against the same time preference.',
+    focus:'A large dial takes over from the assistant. Keep notes open beside it and use the bottom field for a new task without pausing the timer.',
+    shield:'The menu bar carries the same countdown as the focus dial. The two device switches let you keep one screen available.',
+    rule:'While the focus timer runs', gain:'Parallel timelines make an uninterrupted stretch easy to see. The assistant can explain its choices without covering the schedule.',
+    cost:'The extra panel reduces room for the time axis. On narrow screens it moves above the schedule, and reading a long day requires a swipe.',
+    rationale:['Cool gray quiets meeting titles against the warm page. The calendar glyph survives grayscale.','A blue leading edge is easy to follow across a long horizontal lane.','Ochre text and a dashed line separate possible openings from blue reservations.','Deep blue repeats the clock ink. A shield glyph and label distinguish protection from a block.'],
+    colors:[
+      ['#e7e9eb','#4a515a','#30353a','#ccd2db'],
+      ['#d7e3f4','#24466c','#23354c','#c4dcfa'],
+      ['#faf0d9','#735219','#43341e','#f5d393'],
+      ['#dbe5ef','#213f5f','#243c52','#cee6ff']
+    ]
+  },
+  {
+    name:'Today', glyph:'clock', tone:'Plum and rosewood', door:'Plan a day within the week',
+    title:'Today, in context',
+    thesis:'A compact seven-day calendar sits above the selected day. Check another afternoon or draft a new task while the current focus session stays in view.',
+    week:'Choose a day in the strip to see its full agenda. Ask for an opening on that day or drag the proposal to another date.',
+    library:'Open Connections from the top of Week. Select a task and find a place for it on the day you were viewing. The collection stays out of the agenda.',
+    focus:'Expand the current task into a writing surface with related ideas beside it. The fine line under the timer shows elapsed time.',
+    shield:'Check the active task and its shield together. Keep a stray idea from the phone or desktop while the timer continues.',
+    rule:'During the current task', gain:'Fits a phone with no horizontal scrolling. The active session stays visible as you look ahead.',
+    cost:'The strip shows busy intervals at a small scale. Comparing exact meeting times takes a tap for each day.',
+    rationale:['Mushroom gray makes meetings legible without drawing them into the related set.','Plum ties the day strip to the active task. The solid edge carries the same meaning at small sizes.','Rosewood on a softer field marks the proposed time. Dashes keep it distinct from the return tint.','A darker violet label separates the shield from the warmer draft. The check confirms device state.'],
+    colors:[
+      ['#eae6e4','#574f4c','#353030','#d5cdca'],
+      ['#e8dfef','#563964','#3a2d43','#e3cdec'],
+      ['#f7e9e5','#7f4541','#422e2b','#f3c4ba'],
+      ['#e5dded','#4e3262','#382841','#e9d4fa']
+    ]
+  }
+];
+const ideas = [
+  {name:'Field notes', text:'Edit the street recordings for the opening chapter.', note:'Start at the bakery on Linden. The first sound is the metal shutter, then the trays sliding into the oven.', related:['Record the same corner in January and June.', 'The bus driver whistles the first four notes of something I know.']},
+  {name:'Photo edit', text:'Pair the storefront photos with portraits of their owners.', note:'Try the portrait of Inez facing the blue door. Leave the edge of the frame in.', related:['The paint under the new sign is a different blue.', 'Print the two photographs at their actual scale.']},
+  {name:'Book cover', text:'Sketch a foldout map for the book cover.', note:'Trace the walk from Linden to the river. Try a single line on uncoated paper.', related:['The alley behind the library is missing from the map.', 'Ask Inez about the old name for Linden.']},
+  {name:'First page', text:'Write the first page as directions for someone arriving by train.', note:'Walk from platform three with a notebook. Where do you start to hear the river?', related:['There were lilacs by the footbridge last May.', 'The ticket office still has its original clock.']},
+  {name:'Interview',text:'Ask Inez how Linden Street sounded in the seventies.',note:'She remembers when the bakery still delivered by bicycle.',related:['Record by the old tram stop.','Compare the two street recordings.']},
+  {name:'Print test',text:'Try the photos on uncoated paper.',note:'Take the cover sketch to the print shop. Check the shadows before ordering a proof.',related:['Which photo belongs on the cover?','Try a single ink for the map.']},
+  {name:'River walk',text:'Walk the route from the train station to the river.',note:'Mark the first place you can hear water from the street.',related:['The alley is missing from the map.','Look for the old ticket window.']},
+  {name:'Sound edit',text:'Layer the shutters and the first bus over the opening scene.',note:'Leave ten seconds of quiet before the first voice.',related:['Listen for the bakery trays.','Find the early bus recording.']}
+];
+const days = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+// Times are offsets from 8 am. External entries have no thought id.
+const events = [
+  {day:0,at:1,len:1,title:'Team sync'}, {day:0,at:3,len:1.5,id:1},
+  {day:1,at:0.5,len:1.5,title:'Studio visit'}, {day:1,at:4,len:1,title:'Lunch'},
+  {day:2,at:0,len:1,title:'Check-in'}, {day:2,at:1.5,len:1,id:0}, {day:2,at:3.5,len:1,title:'Editorial'},
+  {day:3,at:0.5,len:1,title:'Design crit'}, {day:3,at:4.5,len:1,title:'With Nina'},
+  {day:4,at:1.5,len:1.5,id:3}, {day:4,at:4,len:1,title:'Readout'},
+  {day:5,at:2.5,len:1.5,title:'Pottery'},
+  {day:1,at:6,len:1.5,id:4}, {day:2,at:6,len:1,title:'Proof call'}, {day:3,at:6,len:1.5,id:5}
+];
+const time = h => `${Math.floor(h+8)%12||12}:${h%1?'30':'00'}`;
+const range = e => `${time(e.at)}–${time(e.at+e.len)}`;
+const dayLabel = i => `<div class="day ${i===2?'today':''}">${days[i]} <span class="num">${8+i}</span></div>`;
+const legend = '<div class="legend"><span><i class="external"></i>Calendar</span><span><i class="block"></i>drft</span><span><i class="ghost"></i>AI draft</span></div>';
+const demo = concepts.map((_,index)=>({
+  draft:{day:index===2?2:3,at:index===2?4.5:2,len:1,id:2}, decision:'draft', show:true, moving:false, idea:0,
+  date:2, preference:'any', selected:2, browse:'map', kept:[], quick:false,
+  enabled:true, mac:true, phone:true, paused:false, ended:false, seconds:2536, duration:3600, running:true, until:Date.now()+2536000, notes:ideas.map(i=>i.note)
+}));
+let option=0;
+let state=demo[option];
+let theme=matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light';
+const captured=[];
+const safe = value => value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
+const scheduled = () => [...events,...state.kept];
+const displayed = () => state.decision==='draft'&&state.show?[...scheduled(),state.draft]:scheduled();
+const fields = {};
+function applyColors(){
+  document.documentElement.dataset.theme=theme;
+  ['external','block','ghost','shield'].forEach((role,i)=>{
+    const pair=concepts[option].colors[i], offset=theme==='dark'?2:0;
+    document.documentElement.style.setProperty('--'+role,pair[offset]);
+    document.documentElement.style.setProperty('--'+role+'Ink',pair[offset+1]);
+  });
+  $$('.segment button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.theme===theme));
+}
+function win(title,content){
+  return `<div class="window"><div class="chrome"><div class="lights"><i></i><i></i><i></i></div><span>${title}</span>${icon('screen')}</div>${content}</div>`;
+}
+function stage(id,title,desc,content,tip){
+  return `<section id="${id}" class="stage" aria-label="${title}">${id==='week'?'':`<div class="caption"><h3>${title}</h3><p>${desc}</p></div>`}<figure><div class="frame">${content}</div><figcaption>${icon('cursor')}<span>${tip}</span></figcaption></figure></section>`;
+}
+function free(day,at){
+  return at>=0&&at<=7&&(day>2||(day===2&&at>=2))&&!scheduled().some(e=>e.day===day&&e.at<at+1&&e.at+e.len>at);
+}
+function slots(day){
+  return Array.from({length:15},(_,i)=>i/2).filter(at=>free(day,at));
+}
+function suggest(id,day=option===2?state.date:null){
+  const dates=day===null?[3,4,2,5,6]:[day];
+  for(const date of dates){
+    const at=slots(date).find(t=>option!==1||state.preference==='any'||(state.preference==='am'?t<4:t>=4));
+    if(at===undefined) continue;
+    Object.assign(state,{draft:{id,day:date,at,len:1},decision:'draft',show:true,moving:false});
+    return;
+  }
+  state.decision='unavailable';
+  state.draft={id};
+}
+function eventView(e){
+  const style=`style="--at:${e.at};--len:${e.len}"`;
+  const when=`<time>${range(e)}</time>`;
+  if(e.id===undefined) return `<div class="event external" ${style}><span>${icon('cal')}${e.title}</span>${when}</div>`;
+  const ghost=e===state.draft&&state.decision==='draft';
+  const current=e.id===state.idea&&!state.ended&&!ghost;
+  const task=ideas[e.id];
+  return `<button class="event ${ghost?'ghost':'block'}" ${style} ${ghost?'draggable="true" data-act="move"':`data-start="${e.id}" data-duration="${e.len}"`} title="${ghost?'Move draft':safe(task.text)}" aria-label="${ghost?'Move':'Focus on'} ${safe(task.name)}, ${days[e.day]} ${range(e)}"><span>${icon(ghost?'drag':current?'play':'link')}<b>${safe(task.name)}</b></span>${when}</button>`;
+}
+function calendar(){
+  const all=displayed();
+  const lanes=days.map((_,i)=>{
+    const items=all.filter(e=>e.day===i).sort((a,b)=>a.at-b.at).map(eventView).join('');
+    return `<div class="lane ${i===2?'today':''}" data-day="${i}">${items}${i===2?'<div class="needle"></div>':''}</div>`;
+  }).join('');
+  const hours=Array.from({length:8},(_,i)=>`<span class="hour" style="--hour:${i}">${i+8>12?i-4:i+8} ${i<4?'am':'pm'}</span>`).join('');
+
+  const axis=option===0?`<div class="axis gridAxis">${hours}</div>`:`<div class="axis rowAxis">${days.map((_,i)=>dayLabel(i)).join('')}</div>`;
+  return `<div class="weekpane">${axis}<div class="weekscroll" role="region" aria-label="Week of June 8, scroll for later days or hours" tabindex="0"><div class="${option===0?'gridweek':'hweek'}">${option===0?`<div class="days">${days.map((_,i)=>dayLabel(i)).join('')}</div>`:''}<div class="timeline ${option===0?'days':''}">${option===1?hours:''}${lanes}</div></div></div></div>`;
+}
+function assistant(){
+  const d=state.draft, task=safe(ideas[d.id].name);
+  const slot=d.day===undefined?'':`${days[d.day]} ${range(d)}`;
+  if(state.decision==='unavailable') return `<div class="assist quiet">No open hour here. Try another day or time preference.</div>`;
+  if(state.decision!=='draft') return `<div class="assist quiet">${icon('check')}<span class="grow">${state.decision==='kept'?task+' · '+slot+' kept':'Draft dismissed. The task stays in Collection.'}</span>${button('undo','Undo')}</div>`;
+  if(!state.show) return '<div class="assist quiet">Showing scheduled time only.</div>';
+  const choices=days.flatMap((day,i)=>slots(i).map(at=>`<option value="${i},${at}" ${i===d.day&&at===d.at?'selected':''}>${day} ${range({at,len:1})}</option>`)).join('');
+  const after=events.find(e=>e.day===d.day&&e.title&&e.at+e.len<=d.at&&e.at+e.len>=d.at-.5);
+  return `<div class="assist">${icon('spark')}<div class="grow"><strong>AI draft · ${task}</strong><small>${slot} · ${after?'An open hour after '+after.title+'.':'An open hour clear of meetings.'}</small></div>
+    <div class="flex"><button class="pill flat dragHandle" data-act="move" draggable="true" title="Drag or choose an open hour">${icon('drag')}Drag</button>${button('dismiss','Dismiss','pill flat')}${button('accept','Keep','pill primary')}</div>
+    ${state.moving?`<select aria-label="Move draft to an open hour" id="slot">${choices}</select>`:''}</div>`;
+}
+function workspaceNav(library=false){
+  return `<div class="appNav between wrap"><div class="flex wrap">${brand}
+    ${button('week',icon('cal')+'Week','pill '+(library?'flat':'current'))}
+    ${button('list',icon('book')+'Collection','pill '+(library&&state.browse==='list'?'current':'flat'))}
+    ${button('map',icon('thread')+'Connections','pill '+(library&&state.browse==='map'?'current':'flat'))}</div>
+    <div class="flex wrap">${library?'':button('quick',icon('plus')+'Quick add')}${option===2&&!library?'':'<div class="live"></div>'}</div>
+  </div>`;
+}
+function updateFocus(){
+  const name=safe(ideas[state.idea].name);
+  const text=state.ended?'Next focus':state.paused?'Paused':'In focus';
+  const current=state.ended?'':timer;
+  const chip=button('focus',`<span class="dot"></span><span class="chipName">${name}</span> ${current}${icon(state.paused?'pause':'arrow')}`,'pill active');
+  $$('.live').forEach(el=>el.innerHTML=state.ended?button('focus',icon('play')+'Start focus'):chip);
+  if($('#current')) $('#current').innerHTML=`<div class="label now"><span class="dot"></span>${text}</div><h3>${name}</h3>${current}<div class="flex wrap">${button('focus',icon('play')+(state.ended?'Start focus':'Open focus'),'pill primary')}${button('shield','','pill shieldStatus')}</div>`;
+}
+function daily(){
+  const bars=days.map((_,day)=>{
+    const pieces=displayed().filter(e=>e.day===day).map(e=>`<i class="${e===state.draft&&state.decision==='draft'?'ghost':e.title?'external':'block'}" style="left:${e.at*12.5}%;width:${e.len*12.5}%"></i>`).join('');
+    return `<button class="dateBox" data-day="${day}" aria-pressed="${state.date===day}">${dayLabel(day)}<span class="busy">${pieces}</span></button>`;
+  }).join('');
+  const rows=displayed().filter(e=>e.day===state.date).sort((a,b)=>a.at-b.at).map(e=>`<div class="agendaItem"><time>${time(e.at)} ${e.at<4?'am':'pm'}</time>${eventView(e)}</div>`).join('');
+  return `<div class="days strip">${bars}</div><div class="daily"><div class="schedule">
+    <div class="between wrap"><h4>${['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'][state.date]}, June ${8+state.date}</h4>
+    ${state.date>=2?button('findDay',icon('spark')+'Find an hour'):''}</div>
+    ${rows||'<p>Open day</p>'}</div>
+    <div class="dailyTools"><div id="current"></div>${assistant()}</div></div>`;
+}
+function renderPlanner(){
+  const root=$('#planner'),x=$('.weekscroll',root)?.scrollLeft;
+  const preview=state.decision==='draft'?button('preview',icon('spark')+(state.show?'Hide draft':'Plan my week')):button('list',icon('plus')+'Choose a task');
+  const head=`<div class="between weekhead wrap"><div><h4>June 8–14, 2026</h4><div class="label">${icon('check')} Work calendar synced</div></div><div class="flex wrap">${legend}${preview}</div></div>`;
+  const side=`<aside class="coach"><h4 class="flex">${icon('spark')} AI planner</h4>
+    <p>Find a clear hour around my meetings.</p>
+    <label for="prefer">Preferred time</label><select id="prefer">${[['any','Any time'],['am','Morning'],['pm','Afternoon']].map(([id,label])=>`<option value="${id}" ${state.preference===id?'selected':''}>${label}</option>`).join('')}</select>
+    ${assistant()}${button('list',icon('plus')+'Choose another task','pill')}${button('map',icon('thread')+'Explore connections','pill flat')}</aside>`;
+  const body=option===0?assistant()+calendar():option===1?`<div class="lanesPlan">${calendar()}${side}</div>`:daily();
+  root.innerHTML=workspaceNav()+`<div id="quickBar" ${state.quick?'':'hidden'}>${captureBar('quick')}</div><div class="planner">${head}${body}</div>`;
+  restoreForm($('[data-source="quick"]'));
+  const scroller=$('.weekscroll',root);
+  if(scroller) {
+    const step=(scroller.scrollWidth-2)/(option===0?7:8);
+    scroller.scrollLeft=x??Math.round(step*(option===0?2:1));
+  }
+  syncDevices();
+}
+function captureBar(source){
+  const hint=source==='ios'?'Quick add…':'Add a task or idea…';
+  return `<form class="bar" data-source="${source}">${icon('pencil')}<input aria-label="${hint}" placeholder="${hint}" autocomplete="off"><small role="status"></small><button class="keep" disabled>Keep <kbd>↵</kbd></button></form>`;
+}
+// Only the example connections are drawn. A fresh capture has no inferred links.
+const points=[[40,32],[22,69],[52,72],[72,42],[13,21],[39,88],[86,79],[65,10]];
+const edges=[[0,1],[0,3],[0,4],[0,7],[1,2],[1,4],[1,5],[2,3],[2,5],[2,6],[3,6],[3,7]];
+function mapView(){
+  const id=state.selected;
+  const lines=edges.map(([a,b])=>{
+    const [x,y]=points[a], [u,v]=points[b];
+    return `<path d="M${x} ${y} Q${(x+u)/2+4} ${(y+v)/2+4} ${u} ${v}" class="${[a,b].includes(id)?'near':''}" vector-effect="non-scaling-stroke"/>`;
+  }).join('');
+  const nodes=points.map(([x,y],i)=>`<button class="node" style="left:${x}%;top:${y}%" data-pick="${i}" aria-pressed="${id===i}"><i></i><span>${ideas[i].name}</span></button>`).join('');
+  return `<div class="graph"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${nodes}</div>`;
+}
+function libraryView(){
+  const task=ideas[state.selected];
+  const map=state.browse==='map';
+  const list=[...captured,2,6,7,0,1,3,4,5].map(id=>{
+    const scheduledTask=scheduled().find(e=>e.id===id);
+    return `<button class="taskRow" data-pick="${id}" aria-pressed="${state.selected===id}"><span class="grow">${safe(ideas[id].text)}</span><small>${scheduledTask?days[scheduledTask.day]+' '+time(scheduledTask.at):id===2?'Back today':id>=8?'Just added':'Held'}</small></button>`;
+  }).join('');
+  $('#browse').innerHTML=workspaceNav(true)+`<div class="libraryBody"><div class="browseLeft">
+    <h4>${map?'Connections':'Collected tasks and ideas'}</h4><p>${map?'Select an idea to see its neighbors and notes.':'Select a task to bring it into your week.'}</p>
+    ${map?mapView():`<div class="taskList">${list}</div>`}</div>
+    <aside class="inspect"><div class="label">${icon('book')}${safe(task.name)}</div><h3>${safe(task.text)}</h3>
+    <label for="detailNote">Notes</label><textarea id="detailNote" class="note" rows="4" placeholder="Add notes…"></textarea>
+    ${button('schedule',icon('spark')+'Find time'+(option===2?' on '+days[Math.max(2,state.date)]:''),'pill primary')}
+    ${button('week','Back to week','pill flat')}</aside></div>`;
+  $('#detailNote').value=state.notes[state.selected];
+  syncDevices();
+}
+const timer='<span class="timer" data-clock>42:16</span>';
+function session(){
+  const idea=ideas[state.idea];
+  const dial=`<div class="dial"><div class="face"><svg viewBox="0 0 200 200" aria-hidden="true" fill="none"><circle cx="100" cy="100" r="94" stroke="var(--line)" stroke-width="5" stroke-dasharray="1.2 3.722"/><circle cx="100" cy="100" r="84" stroke="var(--block)" stroke-width="6"/><circle class="arc" cx="100" cy="100" r="84" pathLength="100" transform="rotate(-90 100 100)" stroke="var(--blockInk)" stroke-linecap="round" stroke-width="6"/></svg>${timer}</div>${button('pause',icon('pause')+' Pause')}<small>${state.duration/60} minute session</small></div>`;
+  const links=idea.related.length?`<div class="related"><div class="label">Related thoughts</div>${idea.related.map((t,i)=>`<details><summary>${t}${icon('right')}</summary><p>${i?'Kept last Friday':'Held since Tuesday'} · Connected through the walk along Linden.</p></details>`).join('')}${button("map",icon("thread")+"Connections","label")}</div>`:"";
+  const end=`<div class="end" role="status" hidden><h4>Time’s up</h4><p>The shield is off. Your notes are here.</p><div class="flex wrap">${button('extend','Stay 10 more minutes','pill primary')}${button('week','Back to Week')}</div></div>`;
+  const notes=`<div><div class="thought">${safe(idea.text)}</div><label class="label" for="notes">Your notes</label><textarea class="note" rows="3" id="notes" placeholder="Write around it…"></textarea>${option===2?'':links}${end}${option===2?'':captureBar('flow')}</div>`;
+  return `<div class="sitting"><div class="between sessiontop">
+    <div class="flex"><span class="label"><span class="dot"></span>Focus session</span>${button('shield','','pill shieldStatus')}</div>
+    <div class="flex">${option===1?'':timer+button('pause',icon('pause')+' Pause','pill flat')}${button('end','End session')}</div>
+  </div>${option===2?'<div class="progress"><i></i></div>':''}
+  <div class="sessionBody ${['','split','linked'][option]}">${option===1?dial:''}${notes}${option===2?links+captureBar('flow'):''}</div></div>`;
+}
+function renderSession(){
+  $('#session').innerHTML=session();
+  $('#notes').value=state.notes[state.idea];
+  restoreForm($('[data-source="flow"]'));
+  syncDevices();
+}
+function pref(k,title,desc,i){
+  return `<div class="pref between"><div class="grow"><div class="flex">${icon(i)}<b>${title}</b></div><small>${desc}</small></div><button class="toggle" data-switch="${k}" aria-label="${title}"></button></div>`;
+}
+function devices(){
+  const lines=Array.from({length:32},(_,i)=>`<path d="M-10 ${100+10*i} C180 ${-120+13*i} 350 ${365+8*i} 800 ${5+9*i}"/>`).join('');
+  return `<div class="devices">
+    <div class="settings"><h4>Distraction shield</h4><p>${concepts[option].rule}</p>
+      ${option===1?`<div class="context block">${icon('clock')} ${timer} <span>Focus timer</span></div>`:option===2?`<div class="context block">${icon('link')}<span id="deviceThought"></span></div>`:''}
+      ${pref('enabled','Turn on automatically','When a session starts','shield')}
+      ${pref('mac','MacBook','Slack, reddit.com, youtube.com','screen')}
+      ${pref('phone','iPhone','Screen Time · Instagram, Reddit','phone')}
+      <span class="pill shieldStatus"></span>
+    </div>
+    <div class="mac">
+      <svg viewBox="0 0 770 410" preserveAspectRatio="none" class="wall" aria-hidden="true" stroke="currentColor" opacity=".17" stroke-width=".8" fill="none">${lines}</svg>
+      <div class="menubar">${brand}<span class="optional">File</span><span class="optional">Edit</span><span class="grow"></span><span class="flex" id="macState"></span>${timer}${icon('wifi')}${icon('battery')} 9:47</div>
+      <div class="quick"><div class="label"><kbd>⌘⇧Space</kbd> Quick capture</div>${captureBar('mac')}<div class="label" id="macNote"></div></div>
+      <div class="phone">
+        <div class="status between">9:47 <span class="flex">${icon('wifi')}${icon('battery')}</span></div>
+        <div class="seal active">${icon('shield')}</div><strong id="phoneState"></strong><small id="phoneNote"></small>
+        ${captureBar('ios')}
+      </div>
+    </div>
+  </div>`;
+}
+function secondsLeft(){
+  if(!state.running||state.paused||state.ended) return state.seconds;
+  return Math.max(0,Math.ceil((state.until-Date.now())/1000));
+}
+function tick(){
+  const seconds=secondsLeft();
+  if(seconds===0&&!state.ended){finish(true);return}
+  const value=[Math.floor(seconds/60),seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+  $$('[data-clock]').forEach(el=>el.textContent=value);
+  if($('.arc')) $('.arc').setAttribute('stroke-dasharray',`${100*seconds/state.duration} 100`);
+  if($('.progress i')) $('.progress i').style.width=100*(1-seconds/state.duration)+'%';
+}
+function syncDevices(){
+  updateFocus();
+  if($('#deviceThought')) $('#deviceThought').textContent=ideas[state.idea].text;
+  const on=state.enabled&&!state.ended;
+  const count=on?(+state.phone)+(+state.mac):0;
+  $$('.shieldStatus').forEach(el=>{
+    el.classList.toggle('active',!!count);
+    el.innerHTML=icon('shield')+(count?'Shield on · '+count+(count===1?' device':' devices'):'Shield off');
+  });
+  $$('[data-switch]').forEach(el=>el.setAttribute('aria-pressed',state[el.dataset.switch]));
+  $('#macState').innerHTML=on&&state.mac?icon('shield'):'';
+  $('#macNote').textContent=on&&state.mac?'Selected apps and sites are paused.':'Apps and sites are available.';
+  $('.seal').classList.toggle('active',on&&state.phone);
+  $('#phoneState').textContent=on&&state.phone?'Shield on':'Shield off';
+  $('#phoneNote').textContent=on&&state.phone?'Screen Time is pausing the apps you chose.':'Your apps are available.';
+  $('[data-act="pause"]').innerHTML=state.paused?icon('play')+' Resume':icon('pause')+' Pause';
+  $('[data-act="pause"]').hidden=state.ended;
+  $('[data-act="end"]').hidden=state.ended;
+  $('.end').hidden=!state.ended;
+  $('.end h4').textContent=state.expired?'Time’s up':'Session ended';
+  $('.sessiontop .label').innerHTML=state.ended?'Session notes':'<span class="dot"></span>Focus session';
+  tick();
+}
+function finish(expired=false){
+  state.expired=expired;
+  Object.assign(state,{running:false,seconds:0,ended:true});
+  renderPlanner();
+}
+function startSession(id,duration=3600){
+  Object.assign(state,{idea:id,seconds:duration,duration,ended:false,paused:false,running:true,until:Date.now()+duration*1000});
+  renderPlanner();
+  renderSession();
+  go('focus');
+}
+function contrast(bg,fg){
+  function luminance(hex){
+    const c=hex.slice(1).match(/../g).map(h=>parseInt(h,16)/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4);
+    return c[0]*.2126+c[1]*.7152+c[2]*.0722;
+  }
+  const a=luminance(bg),b=luminance(fg);
+  return ((Math.max(a,b)+.05)/(Math.min(a,b)+.05)).toFixed(1);
+}
+function colorGuide(c){
+  return `<section class="guide" id="colors"><h2>${c.tone}</h2><p>Geist on warm paper (#f5f3ee / #fbfaf7) or charcoal (#181715 / #23221f). Vermilion (#c73e1d / #cc4a24) marks now and Keep. Each pair below shows fill, ink and their calculated contrast ratio.</p>
+    <div class="palette">${c.colors.map((set,i)=>`<article><h4>${['External meeting','Kept block','AI draft','Active shield'][i]}</h4><div class="samples">${['Light','Dark'].map((mode,j)=>{
+      const bg=set[j*2],fg=set[j*2+1];
+      return `<div class="sample"><span class="swatch" style="--bg:${bg};--fg:${fg};${i===2?'border:1px dashed currentColor':''}">Aa</span><div><b>${mode} · ${contrast(bg,fg)}:1</b><br><small>${bg} / ${fg}</small></div></div>`;
+    }).join('')}</div><p>${c.rationale[i]}</p></article>`).join('')}</div>
+    <div class="trade"><div><h4>Where it helps</h4><p>${c.gain}</p></div><div><h4>What it costs</h4><p>${c.cost}</p></div></div>
+  </section>`;
+}
+function updateKeepButton(form){
+  const field=$('input,textarea',form);
+  $('.keep',form).disabled=!field.value.trim();
+}
+function restoreForm(form){
+  const source=form.dataset.source;
+  if(source in fields) $('input,textarea',form).value=fields[source];
+  updateKeepButton(form);
+}
+function draw(){
+  const c=concepts[option];
+  state=demo[option];
+  applyColors();
+  $$('.options button').forEach(el=>el.setAttribute('aria-pressed',Number(el.dataset.option)===option));
+  $('#trail').textContent=c.name+' · '+c.door;
+  $('#study').innerHTML=`
+    <section id="week" class="stage">
+      <div class="intro"><h1>${c.title}</h1><p>${c.thesis}</p><a class="palette-dots" href="#colors" aria-label="${c.tone} palette"><i></i><i></i><i></i><i></i></a></div>
+      <figure><div class="frame"><div class="window" id="planner"></div></div>
+      <figcaption>${icon('cursor')}<span>${c.week} Drag the draft or tap its handle to pick a time. Open a solid drft block to start a session.</span></figcaption></figure>
+    </section>
+    ${stage('focus','Focus on one task',c.focus,win('drft · Focus','<div id="session"></div>'),'Try pausing the timer or adding a stray task. End the session to release the shield and return to Week.')}
+    ${stage('library','Collection and connections',c.library,'<div class="window" id="browse"></div>','Select a node or switch to Collection for the full list. Edit the notes, then choose Find time to preview a block. Keep reserves the hour.')}
+    ${stage('shield','One shield, two devices',c.shield,devices(),'Switch either device off to see the other stay protected. In the proposed design, Convex shares the session and its end time. The Electron companion and iOS Screen Time apply each device’s choices locally.')}
+    ${colorGuide(c)}`;
+  renderSession();
+  renderPlanner();
+  libraryView();
+  $$('form').forEach(restoreForm);
+  updateLinks();
+}
+function go(id){
+  const target=document.getElementById(id);
+  if(!target) return;
+  history.replaceState(null,'','#'+id);
+  target.scrollIntoView({block:'start'});
+  updateLinks();
+}
+function visibleSection(){
+  const boundary=parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--offset'))+70;
+  return ['week','focus','library','shield','colors','compare','voice'].filter(id=>document.getElementById(id).getBoundingClientRect().top<=boundary).pop()||'week';
+}
+function updateLinks(){
+  const id=visibleSection();
+  $$('.jump a').forEach(a=>a.classList.toggle('on',a.hash==='#'+id));
+}
+function refreshWeek(){
+  renderPlanner();
+  if(state.moving) $('#slot')?.focus({preventScroll:true});
+}
+document.addEventListener('click',e=>{
+  const b=e.target.closest('button');
+  if(!b) return;
+  if(b.dataset.theme){
+    theme=b.dataset.theme;
+    applyColors();
+    return;
+  }
+  if(b.dataset.option){
+    const section=visibleSection(), atTop=scrollY<80;
+    option=Number(b.dataset.option);
+    draw();
+    if(!atTop) go(['compare','voice'].includes(section)?'week':section);
+    return;
+  }
+  if(b.dataset.switch){
+    const key=b.dataset.switch;
+    state[key]=!state[key];
+    syncDevices();
+    return;
+  }
+  if(b.dataset.start){
+    const id=Number(b.dataset.start);
+    if(id===state.idea&&!state.ended) go('focus');
+    else startSession(id,3600*Number(b.dataset.duration));
+    return;
+  }
+  if(b.dataset.day!==undefined){
+    state.date=+b.dataset.day;
+    refreshWeek();
+    return;
+  }
+  if(b.dataset.pick!==undefined){
+    state.selected=+b.dataset.pick;
+    const top=$('.taskList')?.scrollTop;
+    libraryView();
+    if(top) $('.taskList').scrollTop=top;
+    if(innerWidth<780) $('.inspect').scrollIntoView({block:'nearest'});
+    return;
+  }
+  switch(b.dataset.act){
+    case 'week': case 'shield': go(b.dataset.act);return;
+    case 'focus': if(state.ended) startSession(state.idea);else go('focus');return;
+    case 'quick':
+      state.quick=!state.quick;
+      $('#quickBar').hidden=!state.quick;
+      if(state.quick) $('#quickBar input').focus();
+      return;
+    case 'list': case 'map':
+      state.browse=b.dataset.act;
+      if(state.browse==='map'&&state.selected>=points.length) state.selected=2;
+      libraryView();go('library');return;
+    case 'schedule':
+      if(state.date<2) state.date=2;
+      suggest(state.selected);refreshWeek();go('week');return;
+    case 'findDay': suggest(state.draft.id);break;
+    case 'preview':state.show=!state.show;break;
+    case 'move':
+      state.moving=!state.moving;
+      refreshWeek();
+      $('#slot')?.scrollIntoView({block:'nearest'});
+      return;
+    case 'dismiss':state.decision='dismissed';break;
+    case 'accept':
+      state.kept.push(state.draft);
+      state.decision='kept';libraryView();break;
+    case 'undo':
+      if(state.decision==='kept') state.kept.pop();
+      state.decision='draft';state.show=true;libraryView();break;
+    case 'pause':
+      state.seconds=secondsLeft();
+      state.paused=!state.paused;
+      state.running=true;
+      state.until=Date.now()+state.seconds*1000;
+      syncDevices();return;
+    case 'end':finish();$('.end').scrollIntoView({block:'nearest'});return;
+    case 'extend':startSession(state.idea,600);return;
+    default:return;
+  }
+  state.moving=false;
+  refreshWeek();
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='notes'){
+    state.notes[state.idea]=e.target.value;
+    if(state.selected===state.idea) $('#detailNote').value=e.target.value;
+  }
+  if(e.target.id==='detailNote'){
+    state.notes[state.selected]=e.target.value;
+    if(state.selected===state.idea) $('#notes').value=e.target.value;
+  }
+  if(!e.target.form) return;
+  const form=e.target.form;
+  fields[form.dataset.source]=e.target.value;
+  $('small',form).textContent='';
+  updateKeepButton(form);
+});
+document.addEventListener('submit',e=>{
+  e.preventDefault();
+  const form=e.target, field=$('textarea,input',form);
+  if(!field.value.trim()) return;
+  const text=field.value;
+  const name=text.length>18?text.slice(0,17)+'…':text;
+  captured.unshift(ideas.length);
+  ideas.push({name,text,related:[]});
+  demo.forEach(d=>d.notes.push(''));
+  fields[form.dataset.source]=field.value='';
+  updateKeepButton(form);
+  libraryView();
+  field.focus({preventScroll:true});
+  $('small',form).textContent='Kept';
+  clearTimeout(form.timeoutId);
+  form.timeoutId=setTimeout(()=>{if(!field.value) $('small',form).textContent=''},1300);
+});
+document.addEventListener('change',e=>{
+  if(e.target.id==='prefer'){
+    state.preference=e.target.value;
+    const id=state.decision==='kept'?state.selected:state.draft.id;
+    suggest(id);refreshWeek();return;
+  }
+  if(e.target.id!=='slot') return;
+  const [day,at]=e.target.value.split(',').map(Number);
+  if(!free(day,at)) return;
+  Object.assign(state.draft,{day,at});
+  if(option===2) state.date=day;
+  state.moving=false;
+  refreshWeek();
+  $('.event.ghost').scrollIntoView({block:'nearest',inline:'nearest'});
+});
+let dragging=false;
+document.addEventListener('dragstart',e=>{
+  if(!e.target.matches('.event.ghost,.dragHandle')) return;
+  dragging=true;
+  e.dataTransfer.setData('text/plain',ideas[state.draft.id].name);
+  e.dataTransfer.effectAllowed='move';
+  $('#planner').classList.add('drop');
+});
+document.addEventListener('dragover',e=>{
+  if(!dragging) return;
+  const row=e.target.closest('[data-day]');
+  $$('.over').forEach(el=>el.classList.remove('over'));
+  if(!row||!slots(+row.dataset.day).length) return;
+  e.preventDefault();
+  row.classList.add('over');
+});
+function stopDrag(){
+  dragging=false;
+  $('#planner').classList.remove('drop');
+  $$('.over').forEach(el=>el.classList.remove('over'));
+}
+document.addEventListener('dragend',stopDrag);
+document.addEventListener('drop',e=>{
+  if(!dragging) return;
+  e.preventDefault();
+  stopDrag();
+  const row=e.target.closest('[data-day]');
+  if(!row) return;
+  const day=+row.dataset.day, rect=row.getBoundingClientRect();
+  const point=option===2?state.draft.at:8*(option===0?(e.clientY-rect.top)/rect.height:(e.clientX-rect.left)/rect.width);
+  const at=slots(day).sort((a,b)=>Math.abs(a-point)-Math.abs(b-point))[0];
+  if(at===undefined) return;
+  Object.assign(state.draft,{day,at});
+  if(option===2) state.date=day;
+  state.moving=false;
+  refreshWeek();
+});
+$('.top .brand').innerHTML=mark;
+$('.options').innerHTML=concepts.map((c,i)=>`<button data-option="${i}">${icon(c.glyph)}${c.name}</button>`).join('')+`<a class="link" href="#compare">${icon('compare')}Compare</a>`;
+$('.segment').innerHTML=['Light','Dark'].map((t,i)=>`<button data-theme="${t.toLowerCase()}">${icon(i?'moon':'sun')}${t}</button>`).join('');
+draw();
+setInterval(tick,1000);
+addEventListener('scroll',updateLinks,{passive:true});
+
+</script>
+</body>
+</html>
